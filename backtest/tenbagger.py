@@ -159,11 +159,13 @@ def summ(g, base_rate=None):
     return d
 
 
-def industry_sheet(ds, base_rate, min_n=5):
-    """업종별 집계 — 종목 수가 min_n 이상인 업종만, 텐배거 수가 많은 순."""
-    rows = [{'업종': k, **summ(g, base_rate)} for k, g in ds[ds['업종'] != ''].groupby('업종') if len(g) >= min_n]
-    if not rows:
+def sector_sheet(ds, cols, base_rate):
+    """업종 분류별 집계 (WI26분야 또는 KRICS섹터·산업그룹) — 텐배거 수가 많은 순. 분류가 없는 종목은 '분류 없음'으로 묶는다."""
+    if (ds[cols[0]] == '').all():
         return None
+    g0 = ds[cols].replace('', '분류 없음(상장폐지·합병)')
+    rows = [{**dict(zip(cols, k if isinstance(k, tuple) else (k,))), **summ(ds.loc[idx], base_rate)}
+            for k, idx in g0.groupby(cols).groups.items()]
     return pd.DataFrame(rows).sort_values(['텐배거수', '텐배거비율(%)'], ascending=False)
 
 
@@ -333,8 +335,8 @@ def run(start, end, mult=10.0, lag=90, strategy=True, refresh=False, workers=3):
             ds[c] = ds[c].map(lambda v: _iso(v) if isinstance(v, str) and len(v) == 8 else v)
     base_rate = ds['텐배거'].mean() * 100 or None
 
-    head = ['종목코드', '종목명', '시장', '업종', '시작일_종가', '시작일_시가총액_억원', '주가배수', '최종일_종가', '고점배수',
-            '고점일_주가', '고점일', '저점배수', '저점일', '시총배수', '확인필요', '상장폐지', '마지막관측일', '기준가조정']
+    head = ['종목코드', '종목명', '시장', 'WI26분야', 'KRICS섹터', 'KRICS산업그룹', '시작일_종가', '시작일_시가총액_억원', '주가배수', '최종일_종가', '고점배수',
+            '고점일_주가', '고점일', '저점배수', '저점일_주가', '저점일', '시총배수', '확인필요', '상장폐지', '마지막관측일', '기준가조정']
     ds = ds[head + [c for c in ds.columns if c not in head]]
     tb = ds[ds['텐배거']].sort_values('주가배수', ascending=False)
     summary = [
@@ -348,8 +350,10 @@ def run(start, end, mult=10.0, lag=90, strategy=True, refresh=False, workers=3):
         ('시세', f'KRX 일별매매정보 (derived/krx_cache), 거래일 {len(days)}일'),
         ('주가 조정', '날마다 종가 ÷ 기준가를 이어 곱한 수정주가 기준 배수. 권리락·분할·병합·감자는 KRX 기준가에 반영돼 있다 (기준가조정 열). 현금배당은 미반영'),
         ('고점·저점', '종가 기준'),
-        ('최종일_종가·고점일_주가', '종료일(상장폐지 종목은 마지막 거래일)과 고점일의 KRX 종가 그대로(수정주가 아님). 분할·병합·증자가 있던 종목은 시작일_종가 × 배수와 다르다'),
+        ('최종일_종가·고점일_주가·저점일_주가', '종료일(상장폐지 종목은 마지막 거래일)·고점일·저점일의 KRX 종가 그대로(수정주가 아님). 분할·병합·증자가 있던 종목은 시작일_종가 × 배수와 다르다'),
         ('시총배수', '참고용. 유상증자·전환·합병으로 주식수가 늘면 주가배수보다 크다'),
+        ('업종 분류', f"WI26·KRICS — {T.load_sector()[1] or '파일 없음(python sectorCollect.py)'} 의 지금 시점 분류. "
+                      f"분류 없는 종목 {int((ds['WI26분야'] == '').sum())}개(기간 중 또는 종료일 이후 상장폐지·합병)"),
         ('상장폐지 종목', '마지막 거래일 값에서 멈춘다 (생존편향_점검 시트의 0배 가정과 비교)'),
     ]
     if has_fin:
@@ -377,7 +381,8 @@ def run(start, end, mult=10.0, lag=90, strategy=True, refresh=False, workers=3):
     dead = ds[ds['상장폐지']].sort_values('마지막관측일')[
         ['종목코드', '종목명', '시장', '시작일_시가총액_억원', '마지막관측일', '주가배수', '최종일_종가', '고점배수',
          '고점일_주가', '고점일', '기준가조정']]
-    sheets += [('업종별', industry_sheet(ds, base_rate)), ('생존편향_점검', survivorship_sheet(allrows, ds, has_fin)), ('상장폐지_종목', dead),
+    sheets += [('WI26별', sector_sheet(ds, ['WI26분야'], base_rate)),
+               ('KRICS별', sector_sheet(ds, ['KRICS섹터', 'KRICS산업그룹'], base_rate)), ('생존편향_점검', survivorship_sheet(allrows, ds, has_fin)), ('상장폐지_종목', dead),
                ('제외_종목', allrows[allrows['제외사유'] != ''][['종목코드', '종목명', '시장', '시작일_시가총액_억원', '제외사유']]),
                ('전체', ds.sort_values('주가배수', ascending=False))]
     sheets = [(n, d) for n, d in sheets if d is not None and not d.empty]

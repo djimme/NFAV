@@ -25,6 +25,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 전략 입력은 모두 DART·KRX (2026-11-28): 종목 목록 = KRX 리스트(`corpCode/corplist_merged_*.xlsx`), 재무비율 = `dart_ratio`, 팩터 점수 = `python apiCollect.py factor`(`krxFactor.py`) → `derived/factor_YYYY_MM.xlsx`. FnGuide 파일은 읽지 않는다(되돌리기: `.env` 의 `NFAV_BASE_SOURCE`·`NFAV_RATIO_SOURCE`·`NFAV_FACTOR_SOURCE` = `fnguide`). Greenblatt는 EV/EBIT 기준으로 사용
 - 가치함정 필터: `python apiCollect.py dart_risk`(`dartRisk.py`) → `derived/dart_risk_YYYY_MM.xlsx` → `strat_utils.apply_value_trap_filter`. 설정은 `agent_config.COMMON_FILTERS["value_trap"]`
 
+## 관리 파일 갱신 규칙 (2026-11-30)
+
+코드·데이터·결정이 바뀌는 작업을 하면, 따로 요청받지 않아도 그 작업과 관련된 관리 파일을 같은 작업 안에서 갱신하고, 마무리 답변에 **갱신한 관리 파일과 바꾼 내용**을 적어 알린다. 갱신할 것이 없으면 "갱신할 관리 파일 없음"이라고 적는다.
+
+| 관리 파일 | 갱신하는 경우 | 갱신 내용 |
+|-----------|--------------|-----------|
+| `E:\Investment\투자 준비 사항 점검.html` | 모든 작업 | 해당 항목 상태, "점검 이력" 맨 위에 한 줄 |
+| `docs/NFAV 데이터 전환 현황.xlsx` | 커밋, 데이터 수집·생성, 할 일 변화 | `커밋 내역`(커밋마다 한 줄), `데이터 현황`(파일·기준일·종목 수), `할 일`(상태·메모), `전환 계획` |
+| `docs/NFAV 데이터 기반 재설계 검토 요약.html` | 구조·데이터 소스·결정 변경 | "현재" 절과 관련 절 |
+| `docs/종목 선정 전략 설명.html`, `strategy.md` | 전략 로직·파라미터 변경 | 해당 전략 설명 |
+| `docs/파일 정리 검토.html` | 파일·폴더·캐시 추가·삭제 | 해당 행 |
+| `CLAUDE.md` | 실행 방법·코드 구조·캐시·규칙 변경 | 해당 절 |
+
+- `docs/NFAV 데이터 전환 현황.xlsx`는 Excel(COM)로 열어 고친다. openpyxl로 저장하면 상태 드롭다운(데이터 유효성)이 사라진다. 파일이 Excel에 열려 있어 저장하지 못하면 그 사실을 알린다.
+- `docs/`와 `E:\Investment`는 git 밖이라 커밋 뒤에 커밋 해시까지 넣어 갱신한다.
+- 결과 엑셀(`derived/*.xlsx`)을 만드는 코드를 고쳤으면 다시 실행해 결과 파일도 새로 만든다.
+
 ## Project Overview
 
 NFAV는 한국 주식 가치투자용 종목 선별 도구다. DART·KRX 원천 데이터로 재무 지표를 직접 계산하고, 다섯 가지 전략(PEG, Piotroski, Greenblatt, 멀티팩터, NCAV·NFAV)으로 순위를 매겨 엑셀로 낸다.
@@ -123,7 +140,7 @@ python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 | 전략 | `strat_peg.py`, `strat_piotroski.py`, `strat_greenblatt.py`, `strat_multifactor.py`, `strat_ncav_nfav.py`, `strat_utils.py`(입력 로딩·공통 필터) | 파라미터는 `agent_config.py`, 설명은 `strategy.md` |
 | 실행 | `agent_main.py`, `agent_strategies.py`, `agent_config.py`, `agent_kis_api.py`(KIS, 주 경로 아님) | |
 | 공통 | `fin_utils.py` | 엑셀 저장, `.env` 읽기, FnGuide 페이지 받기 |
-| 백테스트 | `backtest/tenbagger.py`(실행·집계), `backtest/tb_data.py`(KRX 일별 시세·시작일 시점 재무) | 텐배거 백테스트. 시작일 시점 값에 `strat_*.py` 를 그대로 적용한다. 2026-11-10 1차 분석 스크립트(`tb_*.py` 9개)는 옮기지 않고 지웠다 |
+| 백테스트 | `backtest/tenbagger.py`(실행·집계), `backtest/tb_data.py`(KRX 일별 시세·시작일 시점 재무) | 텐배거 백테스트. 시작일 시점 값에 `strat_*.py` 를 그대로 적용한다. 업종 집계는 `sector_map`의 WI26·KRICS 기준. 2026-11-10 1차 분석 스크립트(`tb_*.py` 9개)는 옮기지 않고 지웠다 |
 | 로컬 전용(git 밖) | `scripts/`, `docs/` | DART↔FnGuide 대조 스크립트, 문서 |
 
 옛 NCAV·PEG 스크립트(`calc_NCAV.py`, `calc_NFAV.py`, `ncav_*.py`, `nfav.py`, `plpeg_*.py`)와 `temp_comp/`는 2026-11-29 삭제했다. 필요하면 git 이력(`7d92e31` 이전)에서 꺼낸다.

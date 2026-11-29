@@ -151,9 +151,24 @@ def load_industry():
     return m
 
 
+SECTOR_COLS = ['WI26분야', 'KRICS섹터', 'KRICS산업그룹']
+
+
+def load_sector():
+    """({종목코드: (WI26분야, KRICS섹터, KRICS산업그룹)}, 파일 경로) — 가장 최근 derived/sector_map_*.xlsx (sectorCollect.py).
+    지금 시점의 분류다. 수집일에 상장돼 있지 않은 종목(상장폐지)은 없다. 파일이 없으면 빈 dict."""
+    files = sorted(glob.glob('derived/sector_map_2*.xlsx'))
+    if not files:
+        return {}, ''
+    x = pd.read_excel(files[-1], dtype=str).fillna('')
+    cols = [x[c] if c in x.columns else [''] * len(x) for c in SECTOR_COLS]
+    return dict(zip(x['종목코드'].str.zfill(6), zip(*cols))), files[-1]
+
+
 def build_universe(day):
     """시작일 KRX 전 종목 DataFrame. '제외사유'가 빈 종목이 백테스트 대상이다."""
     ind = load_industry()
+    sec = load_sector()[0]
     rows = []
     for c, v in snapshot(day).items():
         if c[-1] != '0':
@@ -166,7 +181,7 @@ def build_universe(day):
             why = '시작일 거래 없음(거래정지 등)'
         else:
             why = ''
-        rows.append({'종목코드': c, '종목명': v['종목명'], '시장': v['시장'], '업종': ind.get(c, ('', ''))[0],
+        rows.append({'종목코드': c, '종목명': v['종목명'], '시장': v['시장'], **dict(zip(SECTOR_COLS, sec.get(c, ('', '', '')))), '업종': ind.get(c, ('', ''))[0],
                      '주요제품': ind.get(c, ('', ''))[1], '시작일_종가': v['종가'],
                      '시작일_시가총액_억원': round(v['시총'] / 1e8, 1), '시작일_거래대금_억원': round(v['거래대금'] / 1e8, 2),
                      '제외사유': why})
@@ -181,7 +196,7 @@ def price_paths(days, codes):
     하루 수익률 = 종가 ÷ 기준가. 기준가는 KRX가 권리락(유·무상증자)·주식배당·액면분할·병합·감자를 반영해 정한
     그날의 비교 가격이라, 이것을 날마다 이어 곱하면 수정주가 기준 누적 배수가 된다 (현금배당은 반영하지 않는다).
     기준가가 전일 종가와 3% 넘게 다른 날은 '기준가조정' 열에 '날짜 배수'로 남긴다 (배수 = 전일 종가 ÷ 기준가).
-    '최종일_종가'·'고점일_주가'는 그날 KRX 종가 그대로다(수정주가 아님). 분할·병합·증자가 있었으면
+    '최종일_종가'·'고점일_주가'·'저점일_주가'는 그날 KRX 종가 그대로다(수정주가 아님). 분할·병합·증자가 있었으면
     시작일 종가 × 배수와 다르다.
     """
     q = daily_quotes(days)
@@ -210,7 +225,7 @@ def price_paths(days, codes):
         low, low_day = min(got)
         rows.append({'종목코드': c, '주가배수': round(cum, 3), '최종일_종가': prev[0], '고점배수': round(peak, 3),
                      '고점일_주가': q[peak_day][c][0], '고점일': peak_day,
-                     '저점배수': round(low, 3), '저점일': low_day, '시총배수': round(prev[3] / first[c][3], 3),
+                     '저점배수': round(low, 3), '저점일_주가': q[low_day][c][0], '저점일': low_day, '시총배수': round(prev[3] / first[c][3], 3),
                      '상장폐지': c not in last, '마지막관측일': seen, '기준가조정': ', '.join(adj)})
         paths[c] = path
     return pd.DataFrame(rows), paths
