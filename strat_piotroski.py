@@ -14,7 +14,9 @@
 #   레버리지/유동성 (3점):
 #     F5. 부채비율 전년 대비 감소          (재무 구조 개선)
 #     F6. 유동비율 전년 대비 증가          (단기 유동성 개선)
-#     F7. 신주 발행 없음                   (데이터 미제공 → 생략, 0 처리)
+#     F7. 신주 발행 없음                   (기본은 0 처리. use_new_shares 를 켜면 가치함정 점검 자료의
+#                                           '최근 1년 유상증자 결정 건수 = 0' 으로 채점한다)
+#         → 기본 설정에서는 F7 이 항상 0 이라 최고점이 8점이다 (9점 종목이 없는 이유, 2026-11-30 확인)
 #   운영 효율성 (2점):
 #     F8. 영업이익률 전년 대비 개선
 #     F9. 총자산회전율 전년 대비 개선      (자산 활용 효율 개선)
@@ -25,6 +27,7 @@
 #
 # 필터 조건 (STRATEGY_CONFIG["piotroski"] 참조):
 #   - F-Score >= min_score (기본값 6)
+#   - use_new_shares (기본값 False): True 면 F7 을 채점한다. 통과 종목이 늘어나므로 min_score 와 함께 정할 것
 
 import pandas as pd
 from strat_utils import _recent_cols, _latest_values, _normalize
@@ -95,8 +98,12 @@ def strategy_piotroski(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     else:
         scores["F6_유동비율증가"] = 0
 
-    # F7: 신주발행 없음 → 데이터 없어 생략 (0 처리)
-    scores["F7_신주없음"] = 0
+    # F7: 신주발행 없음. 기본은 0 처리(예전 동작). use_new_shares 를 켜면 DART 가치함정 점검 자료
+    #     (python apiCollect.py dart_risk)의 최근 1년 유상증자 결정 건수로 채점한다. 자료가 없는 종목은 0점
+    if cfg.get("use_new_shares") and "위험_유상증자_건수" in result.columns:
+        scores["F7_신주없음"] = (pd.to_numeric(result["위험_유상증자_건수"], errors="coerce") == 0).astype(int)
+    else:
+        scores["F7_신주없음"] = 0
 
     # F8: 영업이익률 개선
     if opm_cur and opm_prev and opm_cur != opm_prev:

@@ -115,8 +115,13 @@ python apiCollect.py krx_marketcap    # 시가총액
 python apiCollect.py factor           # 팩터 점수 (dart_ratio 다음에 실행)
 python sectorCollect.py               # 업종 분류 (WI26·KRICS)
 
-# 3) FnGuide 보조 수집 (컨센서스 유지)
-python fngCollect.py consensus
+# 3) 컨센서스 (달마다 — 그 달에 받지 않으면 다시 구할 수 없다)
+python fngCollect.py consensus        # FnGuide 컨센서스 (유지)
+python apiCollect.py kis_opinion      # KIS 증권사별 목표주가·투자의견 → derived/kis_opinion_YYYY_MM.xlsx
+
+# 3-1) 검증 (수집을 마친 뒤) → derived/verify_YYYY_MM.xlsx
+python verifyData.py                  # 내부 점검 + KIS·FnGuide 목표주가 대조 (API 호출 없음)
+python verifyData.py kb fnguide       # + KB 주당 지표 표본, DART↔FnGuide 칸 단위 대조
 
 # 4) 전략 실행 → derived/agent_result_YYYYMMDD_HHMM.xlsx
 python agent_main.py
@@ -125,7 +130,9 @@ python agent_main.py
 python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 ```
 
-모듈 뒤에 종목코드를 붙이면 그 종목만 시험 수집한다(결과 파일 이름에 `_test`가 붙고 전략은 읽지 않는다). 예: `python apiCollect.py dart_ratio 005930`
+모듈 뒤에 `test 종목코드`를 붙이면 그 종목만 시험 수집한다(결과 파일 이름에 `_test`가 붙고 전략은 읽지 않는다). 예: `python apiCollect.py dart_ratio test 005930`
+
+DART 모듈은 진행 기록이 있으면 "남은 종목 0"으로 끝난다. 새 분기 보고서를 반영하거나 집계 규칙을 고친 뒤에는 `refresh`를 붙인다(응답 캐시는 그대로 쓴다). 순서: `dart_balance refresh` → `dart_finance refresh` → `dart_ratio refresh` → `factor`.
 
 ## 코드 구조
 
@@ -135,6 +142,8 @@ python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 | 수집 엔트리 | `apiCollect.py` | DART·KRX·KB 수집 모듈 실행, 중간 저장·이어받기 |
 | DART | `dartFinance.py`(재무상태표), `dartIncome.py`(손익·현금흐름), `dartRatio.py`(재무비율·주당 지표), `dartRisk.py`(가치함정), `dartXbrl.py`(감가상각 XBRL) | OpenDART API |
 | KRX·기타 | `krxMarketCap.py`(시가총액·시세), `krxFactor.py`(팩터 점수), `ecosFx.py`(환율), `kbMarketCap.py`(KB증권 시가총액, 대체 소스) | |
+| 컨센서스 검증 | `kisOpinion.py` | KIS 종목투자의견(증권사별 목표주가·투자의견). 모의투자 키로 조회된다. 종목추정실적은 모의투자 키로는 빈 값이 온다 |
+| 검증 | `verifyData.py` | 4층 검증: 1·2층 내부 점검, KIS↔FnGuide 목표주가, KB 주당 지표 표본, DART↔FnGuide 대조(`scripts/compare_*.py` 호출) |
 | 업종 | `sectorCollect.py` | WI26·KRICS 업종 분류 → `sector_map` |
 | FnGuide(보조) | `fngCollect.py`, `fnguideConsensus.py`, `fnguideSnapshot.py`, `fnguideFinance.py`, `fnguideFinanceRatio.py`, `fnguideInvestIdx.py` | 컨센서스 수집과 대조·검증용 |
 | 전략 | `strat_peg.py`, `strat_piotroski.py`, `strat_greenblatt.py`, `strat_multifactor.py`, `strat_ncav_nfav.py`, `strat_utils.py`(입력 로딩·공통 필터) | 파라미터는 `agent_config.py`, 설명은 `strategy.md` |
@@ -157,6 +166,7 @@ python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 | `krx_cache/` | KRX 일별 시세 | 지우지 않는다 (팩터 점수·백테스트가 함께 쓴다. 백테스트는 기간 안의 모든 거래일을 받는다 — 하루 약 0.9MB) |
 | `tb_cache/` | 백테스트 캐시: 연도별 일별 시세 묶음(`krx_daily_*.pkl`), 시작일 시점 재무 진행 기록(`pit_*.pkl`), 휴장일(`krx_days.json`) | 다시 만들 수 있다 (원본은 `krx_cache`·`dart_cache`). `dart_multi_*`·`*_pack.json` 은 1차 분석 자료로 지금 코드는 읽지 않는다 |
 | `ecos_cache/`, `kb_cache/` | 환율, KB 토큰·하루 단위 응답 | 다시 받을 수 있다 |
+| `kis_cache/` | KIS 투자의견 하루 단위 응답 | 지워도 된다. 다만 지난 날짜의 의견은 1년이 지나면 다시 받을 수 없으니 `kis_opinion_YYYY_MM.xlsx`는 남긴다 |
 | `_api_tmp/` | 수집 진행 기록(`*.pkl`) | 지우면 다음 수집이 처음부터 다시 돈다 (응답 캐시는 그대로 사용) |
 | `fnguide_{종류}_{YYYY-MM}/` | FnGuide 페이지 원본, 달마다 새 폴더 | 컨센서스는 남긴다. 나머지는 엑셀로 만든 뒤 그 달이 지나면 지워도 된다 |
 
@@ -171,4 +181,5 @@ python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 
 - 종목코드는 6자리 문자열이다(예: `'005930'`). 엑셀에서 읽을 때 `dtype=str`로 읽고 `zfill(6)` 한다.
 - 컬럼 이름과 값은 한글이다. 고칠 때 이름을 그대로 유지한다. DART에서 온 값은 DART 컬럼 이름을 쓴다.
+- `기준기간`·`최근보고서`는 기간말이 속한 달력 분기다(`2026/3Q` = 2026년 7~9월에 끝난 기간). 3월 결산사의 반기보고서(9월 말)도 `2026/3Q`로 적는다. DART 보고서 종류는 `보고서` 열(11013 1분기·11012 반기·11014 3분기·11011 사업)에 있다.
 - FnGuide 지표 접미사: `_y-N`(N년 전 연간), `_q-N`(N분기 전).

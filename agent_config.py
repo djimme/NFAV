@@ -93,6 +93,9 @@ STRATEGY_CONFIG = {
     "piotroski": {
         "enabled": True,
         "min_score": 6,           # F-Score 최소값 (0~9, 7 이상이 우량)
+        # F7(신주 발행 없음)을 DART 유상증자 공시로 채점할지. False 면 F7 은 항상 0 이라 최고점이 8점이다.
+        #   켜면 유상증자가 없는 종목이 모두 1점을 더 받아 통과 종목이 늘어난다 → min_score 와 함께 정할 것
+        "use_new_shares": False,
     },
 
     # --- Greenblatt Magic Formula ---

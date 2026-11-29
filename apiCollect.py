@@ -14,6 +14,8 @@
   factor        - 멀티팩터 전략용 팩터 점수(수익건전성·성장성·밸류·모멘텀·변동성)를 DART·KRX 값으로 계산
                   → derived/factor_YYYY_MM.xlsx (dart_ratio 파일 + KRX 월말 종가 13개월. 먼저 dart_ratio 를 실행할 것)
   kb_marketcap  - KB증권 종목기업개요 시가총액·PER·PBR (대체 소스, 종목별 호출) → derived/market_cap_kb_YYYY_MM_DD.xlsx
+  kis_opinion   - KIS 종목투자의견(증권사별 목표주가·투자의견, 최근 1년) → derived/kis_opinion_YYYY_MM.xlsx
+                  (요약·의견목록 시트. FnGuide 컨센서스 목표주가 검증과 날짜별 보관용. 모의투자 키로 조회된다)
 
 사용:
   python apiCollect.py dart_balance                  # 전 종목
@@ -74,6 +76,11 @@ MODULE_CONFIG = {
         'output': lambda now: f'derived/factor_{now:%Y_%m}.xlsx',
         'bulk': True,
     },
+    'kis_opinion': {
+        'description': 'KIS 종목투자의견 (증권사별 목표주가·투자의견, 종목별 호출)',
+        'output': lambda now: f'derived/kis_opinion_{now:%Y_%m}.xlsx',
+        'bulk': True,
+    },
     'kb_marketcap': {
         'description': 'KB증권 시가총액 (IVM10050, 대체 소스)',
         'output': lambda now: f'derived/market_cap_kb_{now:%Y_%m_%d}.xlsx',
@@ -116,6 +123,9 @@ def collect_bulk(module, codes=None):
     if module == 'factor':
         from krxFactor import collectFactorAll
         return collectFactorAll(codes)
+    if module == 'kis_opinion':
+        from kisOpinion import collectOpinionAll
+        return collectOpinionAll(codes)     # {'요약': df, '의견목록': df}
     from krxMarketCap import collectMarketCapAll
     df = collectMarketCapAll()
     base = latest_corp_list()
@@ -209,7 +219,13 @@ if __name__ == '__main__':
         codes = ['005930']
     print(f"모듈: {MODULE_CONFIG[module]['description']}")
     df = collect(module, codes)
-    if not df.empty:
+    if isinstance(df, dict):        # 시트가 여러 개인 모듈 (kis_opinion)
+        out = MODULE_CONFIG[module]['output'](dt.datetime.now())
+        if codes:
+            out = out.replace('.xlsx', '_test.xlsx')
+        save_styled_excel_multisheet([(k, v) for k, v in df.items() if not v.empty], out)
+        print('저장:', out)
+    elif not df.empty:
         if module == 'krx_marketcap':
             out = f"derived/market_cap_{df['기준일'].iloc[0].replace('-', '_')}.xlsx"
         else:
