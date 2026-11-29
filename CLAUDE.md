@@ -17,7 +17,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 최우선 목표: 스크리닝 결과를 기업·산업 분석 스킬(`industry-map-korean`, `company-analysis-kr`, `price-decoder-korean`)과 하나로 연결.
 
-> 주의: 아래 섹션의 파일 목록·데이터 흐름 일부는 옛 구조(FnGuide 중심)를 설명한다. 현재 수집 엔트리는 `apiCollect.py`(DART·KRX·ECOS), `sectorCollect.py`(업종), `fngCollect.py`(FnGuide 보조)이고, 전략은 `strat_*.py`, API 키는 `.env`(`fin_utils.get_env`)다.
+> 현재 수집 엔트리는 `apiCollect.py`(DART·KRX·ECOS), `sectorCollect.py`(업종), `fngCollect.py`(FnGuide 보조)이고, 전략은 `strat_*.py`, API 키는 `.env`(`fin_utils.get_env`)다.
 
 폴더·전략 (2026-11-25):
 - 로컬 폴더 이름을 `invest_sec` (`E:\Github\invest_sec`)로 바꾸기로 확정. GitHub 저장소 이름(`djimme/NFAV`)과 원격 이름(`NFAV`)은 그대로 둔다 (git은 폴더 이름과 무관). 폴더·저장소 이름을 직접 바꾸는 순서는 `docs/폴더·저장소 이름 변경 안내.html`
@@ -27,11 +27,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-NFAV is a Korean stock market value investing analysis tool that calculates financial metrics to identify undervalued stocks. It focuses on:
-- **NFAV/NCAV**: Net Current Asset Value ratio - identifies stocks trading below net current assets
-- **PL/PEG**: Price-to-Earnings Growth ratio analysis for growth investing
-
-The project scrapes financial data from Korean sources (DART, KRX, FnGuide) and generates ranked Excel outputs of promising stocks.
+NFAV는 한국 주식 가치투자용 종목 선별 도구다. DART·KRX 원천 데이터로 재무 지표를 직접 계산하고, 다섯 가지 전략(PEG, Piotroski, Greenblatt, 멀티팩터, NCAV·NFAV)으로 순위를 매겨 엑셀로 낸다.
 
 ## Excel 저장 규칙
 
@@ -71,8 +67,8 @@ ruff check --fix .        # Auto-fix linting issues
 ruff format .             # Auto-format code
 
 # Run specific file checks
-ruff check ncav_datagen.py
-mypy ncav_datagen.py
+ruff check strat_utils.py
+mypy strat_utils.py
 ```
 
 Configuration files:
@@ -87,161 +83,71 @@ All tools are configured to:
 - Exclude venv, derived, and corpCode directories
 -->
 
-## Running Analysis Scripts
+## 실행 방법
 
-### NCAV Analysis
 ```bash
-python ncav_datagen.py    # Generate NCAV data (uses multiprocessing)
-python ncav_2023-03-04.py # Calculate NCAV ratios and filter stocks
+# 1) 종목 리스트 (달마다 한 번) → corpCode/corplist_merged_YYYYMM.xlsx
+python krxStocks.py
+
+# 2) 원천 데이터 수집 (DART·KRX) → derived/*.xlsx
+python apiCollect.py dart_balance     # 재무상태표
+python apiCollect.py dart_finance     # 손익계산서·현금흐름표
+python apiCollect.py dart_ratio       # 재무비율·EPS·BPS·PER·PBR
+python apiCollect.py dart_risk        # 가치함정 점검 자료
+python apiCollect.py krx_marketcap    # 시가총액
+python apiCollect.py factor           # 팩터 점수 (dart_ratio 다음에 실행)
+python sectorCollect.py               # 업종 분류 (WI26·KRICS)
+
+# 3) FnGuide 보조 수집 (컨센서스 유지)
+python fngCollect.py consensus
+
+# 4) 전략 실행 → derived/agent_result_YYYYMMDD_HHMM.xlsx
+python agent_main.py
 ```
 
-### PL/PEG Analysis
-```bash
-python plpeg_datagen.py   # Generate PL/PEG data (uses multiprocessing)
-python plpeg_calc.py      # Calculate PEG ratios and filter stocks
-```
+모듈 뒤에 종목코드를 붙이면 그 종목만 시험 수집한다(결과 파일 이름에 `_test`가 붙고 전략은 읽지 않는다). 예: `python apiCollect.py dart_ratio 005930`
 
-### NFAV Analysis (WIP)
-```bash
-python nfav.py            # Current development - NFAV implementation
-```
+## 코드 구조
 
-### OpenDART API Scripts
-```bash
-python opendartAPI.py              # Test DART/KRX API access and corp code fetching
-python extractCorp.py              # Extract listed companies from CORPCODE.xml
-python dart_financial_indexes.py  # Collect financial indexes (profitability & growth) for all listed companies
-```
+| 구분 | 파일 | 역할 |
+|------|------|------|
+| 종목 리스트 | `krxStocks.py` | KRX 종목 리스트(스팩 제외, ETF·ETN 분리) |
+| 수집 엔트리 | `apiCollect.py` | DART·KRX·KB 수집 모듈 실행, 중간 저장·이어받기 |
+| DART | `dartFinance.py`(재무상태표), `dartIncome.py`(손익·현금흐름), `dartRatio.py`(재무비율·주당 지표), `dartRisk.py`(가치함정), `dartXbrl.py`(감가상각 XBRL) | OpenDART API |
+| KRX·기타 | `krxMarketCap.py`(시가총액·시세), `krxFactor.py`(팩터 점수), `ecosFx.py`(환율), `kbMarketCap.py`(KB증권 시가총액, 대체 소스) | |
+| 업종 | `sectorCollect.py` | WI26·KRICS 업종 분류 → `sector_map` |
+| FnGuide(보조) | `fngCollect.py`, `fnguideConsensus.py`, `fnguideSnapshot.py`, `fnguideFinance.py`, `fnguideFinanceRatio.py`, `fnguideInvestIdx.py` | 컨센서스 수집과 대조·검증용 |
+| 전략 | `strat_peg.py`, `strat_piotroski.py`, `strat_greenblatt.py`, `strat_multifactor.py`, `strat_ncav_nfav.py`, `strat_utils.py`(입력 로딩·공통 필터) | 파라미터는 `agent_config.py`, 설명은 `strategy.md` |
+| 실행 | `agent_main.py`, `agent_strategies.py`, `agent_config.py`, `agent_kis_api.py`(KIS, 주 경로 아님) | |
+| 공통 | `fin_utils.py` | 엑셀 저장, `.env` 읽기, FnGuide 페이지 받기 |
+| 로컬 전용(git 밖) | `backtest/`, `scripts/`, `docs/` | 텐배거 백테스트, DART↔FnGuide 대조 스크립트, 문서 |
 
-## Code Architecture
+옛 NCAV·PEG 스크립트(`calc_NCAV.py`, `calc_NFAV.py`, `ncav_*.py`, `nfav.py`, `plpeg_*.py`)와 `temp_comp/`는 2026-11-29 삭제했다. 필요하면 git 이력(`7d92e31` 이전)에서 꺼낸다.
 
-### Data Pipeline Flow
+## 데이터 파일과 캐시
 
-1. **Stock List Acquisition** ([krxStocks.py](krxStocks.py))
-   - Reads from `complist_1110.xlsx` or `comp_list.xlsx`
-   - Filters out SPACs (Special Purpose Acquisition Companies)
-   - Outputs: DataFrame with code, name, industry, main_product
+전략이 읽는 파일은 `agent_config.DATA_CONFIG`에 패턴으로 적혀 있고, 패턴마다 가장 최근 파일 하나만 읽는다(`strat_utils._latest_file`).
 
-2. **Data Collection** (Multiprocessing)
-   - [ncav_datagen.py](ncav_datagen.py) or [plpeg_datagen.py](plpeg_datagen.py)
-   - Uses `multiprocessing.Pool` to fetch data for all stocks in parallel
-   - Each worker calls `code_to_dict(code)` which:
-     - Fetches HTML from FnGuide endpoints
-     - Parses financial data
-     - Returns dictionary of metrics
-   - Outputs: TSV file in `derived/` directory
+`derived/` 아래 캐시:
 
-3. **Calculation & Filtering**
-   - [ncav_2023-03-04.py](ncav_2023-03-04.py): NCAV_R = (Current Assets - Liabilities) / Market Cap
-   - [plpeg_calc.py](plpeg_calc.py): PEG = PER / EPS_3yr_growth
-   - Apply filters (positive values, debt ratios, profitability)
-   - Outputs: Ranked CSV with top candidates
+| 폴더 | 내용 | 지워도 되는가 |
+|------|------|--------------|
+| `dart_cache/` | DART 응답 원본 | 지우지 않는다 (공시 원본은 바뀌지 않고 다시 받는 데 오래 걸린다) |
+| `krx_cache/` | KRX 일별 시세 | 지우지 않는다 (팩터 점수·백테스트가 함께 쓴다) |
+| `tb_cache/` | 백테스트 수집 캐시 | 지우지 않는다 |
+| `ecos_cache/`, `kb_cache/` | 환율, KB 토큰·하루 단위 응답 | 다시 받을 수 있다 |
+| `_api_tmp/` | 수집 진행 기록(`*.pkl`) | 지우면 다음 수집이 처음부터 다시 돈다 (응답 캐시는 그대로 사용) |
+| `fnguide_{종류}_{YYYY-MM}/` | FnGuide 페이지 원본, 달마다 새 폴더 | 컨센서스는 남긴다. 나머지는 엑셀로 만든 뒤 그 달이 지나면 지워도 된다 |
 
-### Data Source Modules
+- 2026-04 FnGuide 원본(개편 전 화면)은 2026-11-29 삭제했다. 그때 뽑은 값은 `derived/*_2026_04*.xlsx`에 남아 있다.
+- `corpCode/corplist_merged_202604.xlsx`는 `backtest/`가 이름으로 지정해 읽으므로 지우지 않는다.
 
-**[fnguide_collector.py](fnguide_collector.py)** - Main FnGuide data collection orchestrator with functions for:
-- `getKrxStocks()` - Load stock list
-- `getFnguideFinance(code)` - Download financial statements page
-- `getFnGuideSnapshot(code)` - Download snapshot/overview page
-- `getFnGuideFiRatio(code)` - Download financial ratios page
-- `getFnGuideInvestIdx(code)` - Download investment indicators page
-- `parseFnguideFinance(content)` - Parse quarterly P&L and balance sheet
-- `parseFnguideSnapshot(content)` - Parse market cap and controlling shareholder profit
-- `parseFnguideFiRatio(content)` - Parse debt ratios, EPS, EPS growth (yearly & quarterly)
-- `parseFnGuideInvestIdx(content)` - Parse yearly PER values
+## API 키
 
-**Individual module files** (contain subset of above functions):
-- [fnguideFinance.py](fnguideFinance.py) - Financial statements
-- [fnguideSnapshot.py](fnguideSnapshot.py) - Market snapshot
-- [fnguideFinanceRatio.py](fnguideFinanceRatio.py) - Financial ratios
-- [fnguideInvestIdx.py](fnguideInvestIdx.py) - Investment indicators
+키는 코드에 넣지 않고 `.env`에 둔다(`fin_utils.get_env`로 읽는다. 템플릿은 `.env.example`). `.env`는 커밋하지 않는다.
 
-**DART API Modules** - Korea's financial disclosure system access:
+## 데이터 형식
 
-- [opendartAPI.py](opendartAPI.py) - Original DART/KRX API testing script:
-  - `getCorpCode(api_key)` - Downloads corporate code XML, converts to CSV
-  - `getStockPrice(api_key)` - Fetches KOSPI/KOSDAQ daily trading data
-  - `getCorpMajorFi(df_corp, api_key)` - Fetches major financial items from consolidated statements
-
-- [extractCorp.py](extractCorp.py) - Utility to extract listed companies:
-  - `extract_listed_corp_codes(xml_path)` - Parses CORPCODE.xml to extract companies with stock codes
-  - Returns list of dicts with corp_code, stock_code, corp_name
-
-- [dart_financial_indexes.py](dart_financial_indexes.py) - Production script for bulk financial data collection:
-  - `extract_listed_corp_codes(xml_path)` - Same as extractCorp.py
-  - `call_fnltt_cmpny_indx()` - Calls DART multi-company financial index API
-  - `collect_financial_indexes()` - Orchestrates batch collection of profitability (M210000) and growth (M230000) indexes
-  - Processes up to 100 companies per API call with 0.5s delay between requests
-  - Outputs timestamped Excel file: `financial_indexes_{datetime}.xlsx`
-
-### Caching Strategy
-
-All FnGuide scrapers implement local file caching:
-- Downloads saved to `derived/fnguide_{type}_{YYYY-MM}/` directories
-- File naming: `{stock_code}.html`
-- If file exists, reads from disk instead of making HTTP request
-- This prevents redundant requests and enables offline development
-
-### Output Files
-
-Generated files in `derived/` directory:
-- `ncav_{YYYY-MM-DD}.csv` - Raw NCAV data (all stocks)
-- `ncav_output_{YYYY-MM-DD}.csv` - Filtered NCAV results
-- `plpeg_{YYYY-MM}.csv` - Raw PL/PEG data (all stocks)
-- `peg_output_{YYYY-MM}.csv` - Filtered PEG results
-
-## API Keys
-
-API keys are hardcoded in multiple files:
-
-- [opendartAPI.py](opendartAPI.py): `DART_Key`, `KRX_Key`
-- [dart_financial_indexes.py](dart_financial_indexes.py): `DART_API_KEY`
-
-When working with these files, be careful not to expose or commit updated API keys.
-
-## Key Financial Formulas
-
-### NCAV (Net Current Asset Value)
-```
-NCAV_R = (Current Assets - Total Liabilities) / Market Cap
-```
-Filters: NCAV_R > 0, Net Income > 0
-
-### PL/PEG (Price/Earnings to Growth)
-```
-EPS_3yr = 100 * (EPS_y-3 - EPS_y-6) / EPS_y-6
-PEG = PER_y-3 / EPS_3yr
-```
-Filters: EPS_3yr > 0, PEG <= 0.5, PER > 0, Debt Ratio <= 100
-
-## Data Structures
-
-### Stock Code
-Korean stock codes are 6-digit strings (e.g., '005930' for Samsung Electronics). Always format with leading zeros.
-
-### FnGuide Metric Naming Convention
-- Suffixes: `_y-N` (yearly data N years ago), `_q-N` (quarterly data N quarters ago)
-- Examples: `EPS_y-3`, `부채비율_y-3`, `EPS증가율_q-1`
-- Quarter dates: `{YYYY}/{MM}` format (e.g., '2022/09')
-
-### Parser Output Format
-All parsers return dictionaries with:
-- Basic info: `code`, `종목명` (name), `업종` (industry)
-- Metrics: PER, PBR, EPS variants, debt ratios, etc.
-- Time-series data with date/period suffixes
-
-## Multiprocessing Usage
-
-Data generation scripts use Python's `multiprocessing.Pool`:
-```python
-with mp.Pool(processes=mp.cpu_count()) as pool:
-    dictList = pool.map(code_to_dict, list(krxStocks['code']))
-```
-
-Each worker process independently fetches and parses data for one stock. Results are combined into a DataFrame at the end.
-
-## Korean Text Handling
-
-- CSV output uses `encoding='utf-8-sig'` (BOM for Excel compatibility)
-- BeautifulSoup parsing handles Korean characters (`u"\xa0"` replacements)
-- Column names and data are in Korean - preserve exact naming when modifying
+- 종목코드는 6자리 문자열이다(예: `'005930'`). 엑셀에서 읽을 때 `dtype=str`로 읽고 `zfill(6)` 한다.
+- 컬럼 이름과 값은 한글이다. 고칠 때 이름을 그대로 유지한다. DART에서 온 값은 DART 컬럼 이름을 쓴다.
+- FnGuide 지표 접미사: `_y-N`(N년 전 연간), `_q-N`(N분기 전).
