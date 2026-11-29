@@ -103,6 +103,9 @@ python fngCollect.py consensus
 
 # 4) 전략 실행 → derived/agent_result_YYYYMMDD_HHMM.xlsx
 python agent_main.py
+
+# 5) 텐배거 백테스트 → derived/tenbagger_{시작일}_{종료일}.xlsx
+python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 ```
 
 모듈 뒤에 종목코드를 붙이면 그 종목만 시험 수집한다(결과 파일 이름에 `_test`가 붙고 전략은 읽지 않는다). 예: `python apiCollect.py dart_ratio 005930`
@@ -120,7 +123,8 @@ python agent_main.py
 | 전략 | `strat_peg.py`, `strat_piotroski.py`, `strat_greenblatt.py`, `strat_multifactor.py`, `strat_ncav_nfav.py`, `strat_utils.py`(입력 로딩·공통 필터) | 파라미터는 `agent_config.py`, 설명은 `strategy.md` |
 | 실행 | `agent_main.py`, `agent_strategies.py`, `agent_config.py`, `agent_kis_api.py`(KIS, 주 경로 아님) | |
 | 공통 | `fin_utils.py` | 엑셀 저장, `.env` 읽기, FnGuide 페이지 받기 |
-| 로컬 전용(git 밖) | `backtest/`, `scripts/`, `docs/` | 텐배거 백테스트, DART↔FnGuide 대조 스크립트, 문서 |
+| 백테스트 | `backtest/tenbagger.py`(실행·집계), `backtest/tb_data.py`(KRX 일별 시세·시작일 시점 재무) | 텐배거 백테스트. 시작일 시점 값에 `strat_*.py` 를 그대로 적용한다. 2026-11-10 1차 분석 스크립트(`tb_*.py` 9개)는 옮기지 않고 지웠다 |
+| 로컬 전용(git 밖) | `scripts/`, `docs/` | DART↔FnGuide 대조 스크립트, 문서 |
 
 옛 NCAV·PEG 스크립트(`calc_NCAV.py`, `calc_NFAV.py`, `ncav_*.py`, `nfav.py`, `plpeg_*.py`)와 `temp_comp/`는 2026-11-29 삭제했다. 필요하면 git 이력(`7d92e31` 이전)에서 꺼낸다.
 
@@ -133,14 +137,14 @@ python agent_main.py
 | 폴더 | 내용 | 지워도 되는가 |
 |------|------|--------------|
 | `dart_cache/` | DART 응답 원본 | 지우지 않는다 (공시 원본은 바뀌지 않고 다시 받는 데 오래 걸린다) |
-| `krx_cache/` | KRX 일별 시세 | 지우지 않는다 (팩터 점수·백테스트가 함께 쓴다) |
-| `tb_cache/` | 백테스트 수집 캐시 | 지우지 않는다 |
+| `krx_cache/` | KRX 일별 시세 | 지우지 않는다 (팩터 점수·백테스트가 함께 쓴다. 백테스트는 기간 안의 모든 거래일을 받는다 — 하루 약 0.9MB) |
+| `tb_cache/` | 백테스트 캐시: 연도별 일별 시세 묶음(`krx_daily_*.pkl`), 시작일 시점 재무 진행 기록(`pit_*.pkl`), 휴장일(`krx_days.json`) | 다시 만들 수 있다 (원본은 `krx_cache`·`dart_cache`). `dart_multi_*`·`*_pack.json` 은 1차 분석 자료로 지금 코드는 읽지 않는다 |
 | `ecos_cache/`, `kb_cache/` | 환율, KB 토큰·하루 단위 응답 | 다시 받을 수 있다 |
 | `_api_tmp/` | 수집 진행 기록(`*.pkl`) | 지우면 다음 수집이 처음부터 다시 돈다 (응답 캐시는 그대로 사용) |
 | `fnguide_{종류}_{YYYY-MM}/` | FnGuide 페이지 원본, 달마다 새 폴더 | 컨센서스는 남긴다. 나머지는 엑셀로 만든 뒤 그 달이 지나면 지워도 된다 |
 
 - 2026-04 FnGuide 원본(개편 전 화면)은 2026-11-29 삭제했다. 그때 뽑은 값은 `derived/*_2026_04*.xlsx`에 남아 있다.
-- `corpCode/corplist_merged_202604.xlsx`는 `backtest/`가 이름으로 지정해 읽으므로 지우지 않는다.
+- `corpCode/corplist_merged_*.xlsx`는 지난 달 파일도 지우지 않는다. `backtest/`가 모두 읽어 업종을 붙인다(지난 리스트에만 있는 상장폐지 종목의 업종이 남는다).
 
 ## API 키
 
