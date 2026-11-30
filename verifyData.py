@@ -14,7 +14,8 @@
   [1층 원천]  종목 리스트 대비 파일별 종목 수 · 재무상태표 기준기간 분포 · 부채총계 없음 · 이자부부채 > 부채총계 ·
               유동 금융자산 > 유동자산 · 재무상태표와 손익의 기준기간 불일치 · 시가총액 기준일
   [2층 파생]  DART 주식수 × 종가와 KRX 시가총액이 20% 넘게 다른 종목 · PER·PBR 빈칸 · 팩터 점수 종목 수
-  [3층 외부]  FnGuide 컨센서스 종목 수 · KIS 투자의견 목표주가와 FnGuide 컨센서스 목표주가 대조
+  [3층 외부]  FnGuide 컨센서스 종목 수 · KIS 투자의견 목표주가와 FnGuide 컨센서스 목표주가 대조 ·
+              KIS 추정실적(매출액·영업이익·EPS)과 FnGuide 컨센서스 추정치 대조
   [4층 대조]  KB 주당 지표 표본(선택) · DART↔FnGuide 재무·재무비율 일치율(선택)
 
 판정은 '정상' / '확인 필요' 두 가지다. '확인 필요'가 곧 오류라는 뜻은 아니고, 해당 시트의 종목을 한 번 봐야 한다는 뜻이다
@@ -194,6 +195,46 @@ def check_layer3(rep, corp):
     if len(only_f) or len(only_k):
         x = pd.concat([only_f.assign(구분='FnGuide만'), only_k.assign(구분='KIS만')])
         rep.sheets.append(('목표주가_한쪽만', x.reset_index(drop=True)))
+    check_estimate(rep, con)
+
+
+def check_estimate(rep, con):
+    """KIS 추정실적(한국투자증권 1곳) ↔ FnGuide 컨센서스 추정치. 종목마다 FnGuide '추정연도'의 값을 비교한다."""
+    est, p_est = _read('derived/kis_estimate_2*.xlsx')
+    if est is None:
+        rep.add('3층', 'KIS 추정실적 파일', '없음', ok=False, memo='python apiCollect.py kis_estimate')
+        return
+    rep.add('3층', 'KIS 추정실적', f'{len(est)}종목 (한국투자증권이 맡은 종목)', memo=os.path.basename(p_est))
+    m = con.merge(est, on='종목코드', suffixes=('', '_KIS'))
+    items = ['매출액', '영업이익', 'EPS(원)']
+    rows = []
+    for r in m.to_dict('records'):
+        y = str(r.get('추정연도') or '')[:4]
+        if not y.isdigit():
+            continue
+        row = {'종목코드': r['종목코드'], '종목명': r['종목명'], '추정연도': r['추정연도'], '리포트수': r.get('리포트수'),
+               'FnGuide_추정기준일': r.get('추정기준일'), 'KIS_추정일': r.get('KIS_추정일')}
+        for it in items:
+            f, k = pd.to_numeric(r.get(f'{y}E_{it}'), errors='coerce'), pd.to_numeric(r.get(f'{y}E_{it}_KIS'), errors='coerce')
+            row[f'FnGuide_{it}'], row[f'KIS_{it}'] = f, k
+            row[f'{it}_차이(%)'] = round((k / f - 1) * 100, 1) if pd.notna(f) and pd.notna(k) and f > 0 else None
+        py = str(int(y) - 1)        # 직전 연도 실적: 단위·종목 매칭이 맞는지 보는 값
+        f, k = pd.to_numeric(r.get(f'{py}_매출액'), errors='coerce'), pd.to_numeric(r.get(f'{py}_매출액_KIS'), errors='coerce')
+        row['직전연도_매출액_차이(%)'] = round((k / f - 1) * 100, 1) if pd.notna(f) and pd.notna(k) and f > 0 else None
+        rows.append(row)
+    d = pd.DataFrame(rows)
+    if d.empty:
+        rep.add('3층', 'KIS 추정실적 vs FnGuide 컨센서스', '겹치는 종목 없음', ok=False)
+        return
+    within = {it: (d[f'{it}_차이(%)'].dropna().abs() <= 10).mean() * 100 for it in items}
+    n = {it: int(d[f'{it}_차이(%)'].notna().sum()) for it in items}
+    prev = d['직전연도_매출액_차이(%)'].dropna()
+    rep.add('3층', 'KIS 추정실적 vs FnGuide 컨센서스 (10% 이내 비율)',
+            ' · '.join(f'{it} {within[it]:.0f}% ({n[it]}종목)' for it in items), '매출액 10% 이내 80% 이상',
+            within['매출액'] >= 80,
+            f'직전 연도 실적 매출액이 1% 이내로 같은 종목 {(prev.abs() <= 1).mean() * 100:.0f}% ({len(prev)}종목). '
+            'KIS는 증권사 1곳의 추정이고 추정일이 달라 컨센서스와 똑같지는 않다',
+            d.sort_values('영업이익_차이(%)', key=lambda s: -s.abs()), '추정실적_대조')
 
 
 def check_kb(rep, rat, cap):

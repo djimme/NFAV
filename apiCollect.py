@@ -15,7 +15,9 @@
                   → derived/factor_YYYY_MM.xlsx (dart_ratio 파일 + KRX 월말 종가 13개월. 먼저 dart_ratio 를 실행할 것)
   kb_marketcap  - KB증권 종목기업개요 시가총액·PER·PBR (대체 소스, 종목별 호출) → derived/market_cap_kb_YYYY_MM_DD.xlsx
   kis_opinion   - KIS 종목투자의견(증권사별 목표주가·투자의견, 최근 1년) → derived/kis_opinion_YYYY_MM.xlsx
-                  (요약·의견목록 시트. FnGuide 컨센서스 목표주가 검증과 날짜별 보관용. 모의투자 키로 조회된다)
+                  (요약·의견목록 시트. FnGuide 컨센서스 목표주가 검증과 날짜별 보관용)
+  kis_estimate  - KIS 종목추정실적(한국투자증권이 맡은 종목의 추정 매출·영업이익·EPS) → derived/kis_estimate_YYYY_MM.xlsx
+                  (FnGuide 컨센서스 추정치 검증용. KIS 조회는 실전 서버를 쓴다)
 
 사용:
   python apiCollect.py dart_balance                  # 전 종목
@@ -81,6 +83,11 @@ MODULE_CONFIG = {
         'output': lambda now: f'derived/kis_opinion_{now:%Y_%m}.xlsx',
         'bulk': True,
     },
+    'kis_estimate': {
+        'description': 'KIS 종목추정실적 (한국투자증권 추정 매출·영업이익·EPS, 종목별 호출)',
+        'output': lambda now: f'derived/kis_estimate_{now:%Y_%m}.xlsx',
+        'bulk': True,
+    },
     'kb_marketcap': {
         'description': 'KB증권 시가총액 (IVM10050, 대체 소스)',
         'output': lambda now: f'derived/market_cap_kb_{now:%Y_%m_%d}.xlsx',
@@ -126,6 +133,9 @@ def collect_bulk(module, codes=None):
     if module == 'kis_opinion':
         from kisOpinion import collectOpinionAll
         return collectOpinionAll(codes)     # {'요약': df, '의견목록': df}
+    if module == 'kis_estimate':
+        from kisOpinion import collectEstimateAll
+        return collectEstimateAll(codes)    # {'추정실적': df}
     from krxMarketCap import collectMarketCapAll
     df = collectMarketCapAll()
     base = latest_corp_list()

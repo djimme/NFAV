@@ -118,6 +118,7 @@ python sectorCollect.py               # 업종 분류 (WI26·KRICS)
 # 3) 컨센서스 (달마다 — 그 달에 받지 않으면 다시 구할 수 없다)
 python fngCollect.py consensus        # FnGuide 컨센서스 (유지)
 python apiCollect.py kis_opinion      # KIS 증권사별 목표주가·투자의견 → derived/kis_opinion_YYYY_MM.xlsx
+python apiCollect.py kis_estimate     # KIS 추정실적(한국투자증권이 맡은 약 130종목) → derived/kis_estimate_YYYY_MM.xlsx
 
 # 3-1) 검증 (수집을 마친 뒤) → derived/verify_YYYY_MM.xlsx
 python verifyData.py                  # 내부 점검 + KIS·FnGuide 목표주가 대조 (API 호출 없음)
@@ -142,7 +143,7 @@ DART 모듈은 진행 기록이 있으면 "남은 종목 0"으로 끝난다. 새
 | 수집 엔트리 | `apiCollect.py` | DART·KRX·KB 수집 모듈 실행, 중간 저장·이어받기 |
 | DART | `dartFinance.py`(재무상태표), `dartIncome.py`(손익·현금흐름), `dartRatio.py`(재무비율·주당 지표), `dartRisk.py`(가치함정), `dartXbrl.py`(감가상각 XBRL) | OpenDART API |
 | KRX·기타 | `krxMarketCap.py`(시가총액·시세), `krxFactor.py`(팩터 점수), `ecosFx.py`(환율), `kbMarketCap.py`(KB증권 시가총액, 대체 소스) | |
-| 컨센서스 검증 | `kisOpinion.py` | KIS 종목투자의견(증권사별 목표주가·투자의견). 모의투자 키로 조회된다. 종목추정실적은 모의투자 키로는 빈 값이 온다 |
+| 컨센서스 검증 | `kisOpinion.py` | KIS 종목투자의견(증권사별 목표주가·투자의견)과 종목추정실적(한국투자증권 1곳의 추정 매출·영업이익·EPS, 맡은 종목만 값이 온다). 조회는 `.env`의 `KIS_PAPER`와 무관하게 실전 서버를 쓴다. `KIS_PAPER`는 주문 코드(`agent_kis_api.py`)의 모의·실전 구분이라 조회 때문에 바꾸지 않는다 |
 | 검증 | `verifyData.py` | 4층 검증: 1·2층 내부 점검, KIS↔FnGuide 목표주가, KB 주당 지표 표본, DART↔FnGuide 대조(`scripts/compare_*.py` 호출) |
 | 업종 | `sectorCollect.py` | WI26·KRICS 업종 분류 → `sector_map` |
 | FnGuide(보조) | `fngCollect.py`, `fnguideConsensus.py`, `fnguideSnapshot.py`, `fnguideFinance.py`, `fnguideFinanceRatio.py`, `fnguideInvestIdx.py` | 컨센서스 수집과 대조·검증용 |
@@ -166,7 +167,7 @@ DART 모듈은 진행 기록이 있으면 "남은 종목 0"으로 끝난다. 새
 | `krx_cache/` | KRX 일별 시세 | 지우지 않는다 (팩터 점수·백테스트가 함께 쓴다. 백테스트는 기간 안의 모든 거래일을 받는다 — 하루 약 0.9MB) |
 | `tb_cache/` | 백테스트 캐시: 연도별 일별 시세 묶음(`krx_daily_*.pkl`), 시작일 시점 재무 진행 기록(`pit_*.pkl`), 휴장일(`krx_days.json`) | 다시 만들 수 있다 (원본은 `krx_cache`·`dart_cache`). `dart_multi_*`·`*_pack.json` 은 1차 분석 자료로 지금 코드는 읽지 않는다 |
 | `ecos_cache/`, `kb_cache/` | 환율, KB 토큰·하루 단위 응답 | 다시 받을 수 있다 |
-| `kis_cache/` | KIS 투자의견 하루 단위 응답 | 지워도 된다. 다만 지난 날짜의 의견은 1년이 지나면 다시 받을 수 없으니 `kis_opinion_YYYY_MM.xlsx`는 남긴다 |
+| `kis_cache/` | KIS 투자의견·추정실적(`est_*.json`) 하루 단위 응답, 조회용 토큰(`token_real.json`) | 지워도 된다. 다만 지난 날짜의 의견은 1년이 지나면 다시 받을 수 없으니 `kis_opinion_YYYY_MM.xlsx`는 남긴다 |
 | `_api_tmp/` | 수집 진행 기록(`*.pkl`) | 지우면 다음 수집이 처음부터 다시 돈다 (응답 캐시는 그대로 사용) |
 | `fnguide_{종류}_{YYYY-MM}/` | FnGuide 페이지 원본, 달마다 새 폴더 | 컨센서스는 남긴다. 나머지는 엑셀로 만든 뒤 그 달이 지나면 지워도 된다 |
 
