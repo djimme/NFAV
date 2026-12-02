@@ -36,7 +36,9 @@ DATA_CONFIG = {
     #   "fnguide": FnGuide snapshot 파일의 종목 목록 (마켓분야가 '코스닥 전기·전자'처럼 업종까지 붙은 이름)
     "base_source": get_env("NFAV_BASE_SOURCE", "krx"),
     "corp_list_file": "corpCode/corplist_merged_[0-9]*.xlsx",
-    # FnGuide 수집 결과 (python fngCollect.py all) — '*' 패턴이면 가장 최근 월 파일을 자동 선택
+    # FnGuide 대조용 수집 결과 (python fngCollect.py compare) — '*' 패턴이면 가장 최근 월 파일을 자동 선택
+    #   2026-12-03 부터 정기 수집은 컨센서스뿐이라 아래 세 파일은 2026-11 이 마지막이다.
+    #   base_source·ratio_source·factor_source 를 "fnguide" 로 되돌릴 때만 읽는다 (그때는 compare 로 새로 받는다)
     #   예: snapshot_2026_04.xlsx 와 snapshot_2026_11.xlsx 가 있으면 11월 파일
     "snapshot_file": "derived/snapshot_2*.xlsx",
     #   finance(손익·현금흐름)의 기본값은 DART 파일 (python apiCollect.py dart_finance → derived/dart_finance_*.xlsx)
@@ -109,8 +111,9 @@ STRATEGY_CONFIG = {
         #   EV/EBIT는 영업이익만 쓰므로 영업흑자 기업 대부분에 있고, Greenblatt의 원래 정의(EBIT ÷ EV)이기도 하다.
         #   EV/EBITDA는 감가상각비가 확인되는 약 55% 종목에만 있다 (ratio_source = "dart" 일 때).
         "ev_metric": get_env("NFAV_GREENBLATT_EV", "EV/EBIT"),
-        # 영업흑자인데 EV가 음수(순현금 > 시가총액)인 종목: False = 제외(기본), True = 수익수익률 공동 1위로 포함
-        "include_negative_ev": False,
+        # 영업흑자인데 EV가 음수(순현금 > 시가총액)인 종목: True = 수익수익률 공동 1위로 포함하고 결과의 '비고' 열에 표시,
+        #   False = 제외. 2026-12-03 사용자 결정으로 True (그전 기본은 False)
+        "include_negative_ev": True,
     },
 
     # --- 멀티팩터 스코어링 ---

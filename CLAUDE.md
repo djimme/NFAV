@@ -23,6 +23,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 로컬 폴더 이름을 `invest_sec` (`E:\Github\invest_sec`)로 바꾸기로 확정. GitHub 저장소 이름(`djimme/NFAV`)과 원격 이름(`NFAV`)은 그대로 둔다 (git은 폴더 이름과 무관). 폴더·저장소 이름을 직접 바꾸는 순서는 `docs/폴더·저장소 이름 변경 안내.html`
 - 전략 설명: `docs/종목 선정 전략 설명.html`(풀어 쓴 설명), `strategy.md`(파라미터 레퍼런스)
 - 전략 입력은 모두 DART·KRX (2026-11-28): 종목 목록 = KRX 리스트(`corpCode/corplist_merged_*.xlsx`), 재무비율 = `dart_ratio`, 팩터 점수 = `python apiCollect.py factor`(`krxFactor.py`) → `derived/factor_YYYY_MM.xlsx`. FnGuide 파일은 읽지 않는다(되돌리기: `.env` 의 `NFAV_BASE_SOURCE`·`NFAV_RATIO_SOURCE`·`NFAV_FACTOR_SOURCE` = `fnguide`). Greenblatt는 EV/EBIT 기준으로 사용
+- Greenblatt는 EV 음수(순현금 > 시가총액) 영업흑자 종목을 수익수익률 공동 1위로 넣고 결과의 `비고` 열에 적는다 (2026-12-03, `include_negative_ev = True`). 후보 전체는 결과 엑셀의 `Greenblatt_EV음수` 시트
+- FnGuide 정기 수집은 컨센서스 하나다 (2026-12-03). snapshot·finance·ratio·investidx는 DART·KRX로 대체돼 달마다 받지 않는다. 코드는 남겨 두고 DART 집계 규칙을 고친 뒤 대조할 때만 `python fngCollect.py compare`로 받는다. 항목별 대체 경로와 차이는 `docs/NFAV 데이터 기반 재설계 검토 요약.html`의 'FnGuide 수집 범위' 절
 - 가치함정 필터: `python apiCollect.py dart_risk`(`dartRisk.py`) → `derived/dart_risk_YYYY_MM.xlsx` → `strat_utils.apply_value_trap_filter`. 설정은 `agent_config.COMMON_FILTERS["value_trap"]`
 
 ## 관리 파일 갱신 규칙 (2026-11-30)
@@ -39,6 +41,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `CLAUDE.md` | 실행 방법·코드 구조·캐시·규칙 변경 | 해당 절 |
 
 - `docs/NFAV 데이터 전환 현황.xlsx`는 Excel(COM)로 열어 고친다. openpyxl로 저장하면 상태 드롭다운(데이터 유효성)이 사라진다. 파일이 Excel에 열려 있어 저장하지 못하면 그 사실을 알린다.
+  - Excel(COM)은 반드시 `scripts/excel_com.ps1`의 `Invoke-ExcelWorkbook`으로 연다 (`. .\scripts\excel_com.ps1` 후 `Invoke-ExcelWorkbook -Path '...' -Action { param($wb) ... }`). `New-Object -ComObject Excel.Application`·`win32com`으로 Excel을 직접 띄우지 않는다 — `Quit()`·COM 해제가 빠지면 닫히지 않은 EXCEL.EXE(`/automation -Embedding`)가 쌓인다 (2026-12-01).
 - `docs/`와 `E:\Investment`는 git 밖이라 커밋 뒤에 커밋 해시까지 넣어 갱신한다.
 - 결과 엑셀(`derived/*.xlsx`)을 만드는 코드를 고쳤으면 다시 실행해 결과 파일도 새로 만든다.
 
@@ -116,13 +119,14 @@ python apiCollect.py factor           # 팩터 점수 (dart_ratio 다음에 실�
 python sectorCollect.py               # 업종 분류 (WI26·KRICS)
 
 # 3) 컨센서스 (달마다 — 그 달에 받지 않으면 다시 구할 수 없다)
-python fngCollect.py consensus        # FnGuide 컨센서스 (유지)
+python fngCollect.py consensus        # FnGuide 컨센서스 (유지 — FnGuide에서 달마다 받는 유일한 모듈. `all`도 같다)
 python apiCollect.py kis_opinion      # KIS 증권사별 목표주가·투자의견 → derived/kis_opinion_YYYY_MM.xlsx
 python apiCollect.py kis_estimate     # KIS 추정실적(한국투자증권이 맡은 약 130종목) → derived/kis_estimate_YYYY_MM.xlsx
 
 # 3-1) 검증 (수집을 마친 뒤) → derived/verify_YYYY_MM.xlsx
-python verifyData.py                  # 내부 점검 + KIS·FnGuide 목표주가 대조 (API 호출 없음)
-python verifyData.py kb fnguide       # + KB 주당 지표 표본, DART↔FnGuide 칸 단위 대조
+python verifyData.py                  # 내부 점검 + KIS·FnGuide 목표주가 대조 + 컨센서스 추정치 검증 (API 호출 없음)
+python verifyData.py kb               # + KB 주당 지표 표본
+python verifyData.py kb fnguide       # + DART↔FnGuide 칸 단위 대조 (DART 집계 규칙을 고친 뒤에만. 먼저 python fngCollect.py compare)
 
 # 4) 전략 실행 → derived/agent_result_YYYYMMDD_HHMM.xlsx
 python agent_main.py
@@ -131,7 +135,7 @@ python agent_main.py
 python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 ```
 
-모듈 뒤에 `test 종목코드`를 붙이면 그 종목만 시험 수집한다(결과 파일 이름에 `_test`가 붙고 전략은 읽지 않는다). 예: `python apiCollect.py dart_ratio test 005930`
+모듈 뒤에 `test 종목코드`를 붙이면 그 종목만 시험 수집한다(결과 파일 이름에 `_test`가 붙고 전략은 읽지 않는다). 예: `python apiCollect.py dart_ratio test 005930`. `fngCollect.py`도 같다(2026-12-03부터 — 그전에는 `_test`가 붙지 않아 시험 실행이 그 달 파일을 덮어썼다).
 
 DART 모듈은 진행 기록이 있으면 "남은 종목 0"으로 끝난다. 새 분기 보고서를 반영하거나 집계 규칙을 고친 뒤에는 `refresh`를 붙인다(응답 캐시는 그대로 쓴다). 순서: `dart_balance refresh` → `dart_finance refresh` → `dart_ratio refresh` → `factor`.
 
@@ -144,9 +148,9 @@ DART 모듈은 진행 기록이 있으면 "남은 종목 0"으로 끝난다. 새
 | DART | `dartFinance.py`(재무상태표), `dartIncome.py`(손익·현금흐름), `dartRatio.py`(재무비율·주당 지표), `dartRisk.py`(가치함정), `dartXbrl.py`(감가상각 XBRL) | OpenDART API |
 | KRX·기타 | `krxMarketCap.py`(시가총액·시세), `krxFactor.py`(팩터 점수), `ecosFx.py`(환율), `kbMarketCap.py`(KB증권 시가총액, 대체 소스) | |
 | 컨센서스 검증 | `kisOpinion.py` | KIS 종목투자의견(증권사별 목표주가·투자의견)과 종목추정실적(한국투자증권 1곳의 추정 매출·영업이익·EPS, 맡은 종목만 값이 온다). 조회는 `.env`의 `KIS_PAPER`와 무관하게 실전 서버를 쓴다. `KIS_PAPER`는 주문 코드(`agent_kis_api.py`)의 모의·실전 구분이라 조회 때문에 바꾸지 않는다 |
-| 검증 | `verifyData.py` | 4층 검증: 1·2층 내부 점검, KIS↔FnGuide 목표주가, KB 주당 지표 표본, DART↔FnGuide 대조(`scripts/compare_*.py` 호출) |
+| 검증 | `verifyData.py` | 4층 검증: 1·2층 내부 점검, KIS↔FnGuide 목표주가·추정실적, 컨센서스 추정치 검증(실적 칸↔DART, 지난달 파일과의 연속성, 과거 실적의 컨센서스 대비 차이, 3분기 진행률), KB 주당 지표 표본, DART↔FnGuide 대조(`scripts/compare_*.py` 호출) |
 | 업종 | `sectorCollect.py` | WI26·KRICS 업종 분류 → `sector_map` |
-| FnGuide(보조) | `fngCollect.py`, `fnguideConsensus.py`, `fnguideSnapshot.py`, `fnguideFinance.py`, `fnguideFinanceRatio.py`, `fnguideInvestIdx.py` | 컨센서스 수집과 대조·검증용 |
+| FnGuide(보조) | `fngCollect.py`, `fnguideConsensus.py`, `fnguideSnapshot.py`, `fnguideFinance.py`, `fnguideFinanceRatio.py`, `fnguideInvestIdx.py` | 달마다 받는 것은 컨센서스(`consensus`)뿐. 나머지 네 모듈은 대조용(`compare`)으로 코드만 남김 |
 | 전략 | `strat_peg.py`, `strat_piotroski.py`, `strat_greenblatt.py`, `strat_multifactor.py`, `strat_ncav_nfav.py`, `strat_utils.py`(입력 로딩·공통 필터) | 파라미터는 `agent_config.py`, 설명은 `strategy.md` |
 | 실행 | `agent_main.py`, `agent_strategies.py`, `agent_config.py`, `agent_kis_api.py`(KIS, 주 경로 아님) | |
 | 공통 | `fin_utils.py` | 엑셀 저장, `.env` 읽기, FnGuide 페이지 받기 |
@@ -169,7 +173,7 @@ DART 모듈은 진행 기록이 있으면 "남은 종목 0"으로 끝난다. 새
 | `ecos_cache/`, `kb_cache/` | 환율, KB 토큰·하루 단위 응답 | 다시 받을 수 있다 |
 | `kis_cache/` | KIS 투자의견·추정실적(`est_*.json`) 하루 단위 응답, 조회용 토큰(`token_real.json`) | 지워도 된다. 다만 지난 날짜의 의견은 1년이 지나면 다시 받을 수 없으니 `kis_opinion_YYYY_MM.xlsx`는 남긴다 |
 | `_api_tmp/` | 수집 진행 기록(`*.pkl`) | 지우면 다음 수집이 처음부터 다시 돈다 (응답 캐시는 그대로 사용) |
-| `fnguide_{종류}_{YYYY-MM}/` | FnGuide 페이지 원본, 달마다 새 폴더 | 컨센서스는 남긴다. 나머지는 엑셀로 만든 뒤 그 달이 지나면 지워도 된다 |
+| `fnguide_{종류}_{YYYY-MM}/` | FnGuide 페이지 원본. 컨센서스는 달마다 새 폴더, 나머지는 2026-11이 마지막(대조용으로 받을 때만 생긴다) | 컨센서스는 남긴다(엑셀을 다시 만들 수 있는 유일한 원본). 나머지는 엑셀로 만든 뒤 지워도 된다 |
 
 - 2026-04 FnGuide 원본(개편 전 화면)은 2026-11-29 삭제했다. 그때 뽑은 값은 `derived/*_2026_04*.xlsx`에 남아 있다.
 - `corpCode/corplist_merged_*.xlsx`는 지난 달 파일도 지우지 않는다. `backtest/`가 모두 읽어 업종을 붙인다(지난 리스트에만 있는 상장폐지 종목의 업종이 남는다).

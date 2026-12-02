@@ -4,12 +4,21 @@ FnGuide 기반 투자지표 수집 공통 Entry
 krxStocks 종목 기본정보 + FnGuide 각 페이지 투자지표를 결합하여
 전체 종목 DataFrame을 생성하고 Excel로 저장한다.
 
-지원 모듈:
-  snapshot  - FnGuide Snapshot (SVD_Main)
-  finance   - FnGuide Finance (SVD_Finance)
-  ratio     - FnGuide Finance Ratio (SVD_FinanceRatio)
-  investidx - FnGuide Investment Index (SVD_Invest)
-  all       - 위 모듈 전체를 순차적으로 수집하여 하나로 합침
+수집 범위 (2026-12-03 축소): 달마다 받는 것은 FnGuide 에서만 구할 수 있는 컨센서스 하나다.
+나머지 네 모듈은 DART·KRX 로 같은 값을 만들 수 있어 정기 수집에서 뺐다. 코드는 남겨 두고,
+DART 집계 규칙을 고친 뒤 대조가 필요할 때만 받는다 (항목별 대체 경로와 차이: docs/NFAV 데이터 기반 재설계 검토 요약.html
+의 'FnGuide 수집 범위' 절).
+
+정기 수집 (달마다 — 그 달에 받지 않으면 다시 구할 수 없다):
+  consensus - FnGuide 컨센서스 (추정 실적 평균·목표주가·투자의견, 1·3·6개월·1년 전 값, 실적의 컨센서스 대비 차이)
+  all       - 정기 수집 모듈 전체 (지금은 consensus 하나)
+
+대조용 (필요할 때만 — 정기 수집 아님):
+  snapshot  - FnGuide Snapshot (SVD_Main)            → DART 재무비율(dart_ratio)·KRX 시가총액으로 대체
+  finance   - FnGuide Finance (SVD_Finance)          → DART 손익·현금흐름(dart_finance)으로 대체
+  ratio     - FnGuide Finance Ratio (SVD_FinanceRatio) → DART 재무비율(dart_ratio)로 대체
+  investidx - FnGuide Investment Index (SVD_Invest)  → 팩터 점수 직접 계산(factor), 주당 지표는 dart_ratio 로 대체
+  compare   - 위 대조용 네 모듈을 차례로 수집 (python verifyData.py fnguide 를 새로 돌리기 전에)
 """
 import os
 import re
@@ -101,7 +110,7 @@ MODULE_CONFIG = {
         'description': 'FnGuide Investment Index (SVD_Invest)',
         'output_prefix': 'invest_idx',
     },
-    # 컨센서스(추정 실적) — 2026년 개편 후 생긴 페이지. 'all' 에는 넣지 않는다(연도_PER 등 컬럼 이름이 investidx 와 겹침)
+    # 컨센서스(추정 실적) — 2026년 개편 후 생긴 페이지. FnGuide 에서만 구할 수 있어 달마다 받는 유일한 모듈
     'consensus': {
         'extra_base_fields': ['마켓분야', 'WI26분야', '결산월'],
         'skip_keys': {'종목명', '마켓분야', 'WI26분야', '결산월'},
@@ -116,13 +125,20 @@ MODULE_CONFIG = {
         'output_prefix': 'consensus',
     },
     'all': {
-        'description': 'FnGuide 전체 (Snapshot + Finance + Ratio + InvestIdx)',
+        'description': 'FnGuide 정기 수집 (컨센서스 — FnGuide 에서만 구할 수 있는 값)',
+        'output_prefix': 'investment_indicators',
+    },
+    'compare': {
+        'description': 'FnGuide 대조용 수집 (Snapshot + Finance + Ratio + InvestIdx) — 정기 수집 아님',
         'output_prefix': 'investment_indicators',
     },
 }
 
-# 'all' 모드에서 순차 처리할 모듈 목록
-_ALL_MODULES = ['snapshot', 'finance', 'ratio', 'investidx']
+# 묶음 모드에서 차례로 처리할 모듈 목록
+_MONTHLY_MODULES = ['consensus']                                  # all: 달마다 받는 것
+_COMPARE_MODULES = ['snapshot', 'finance', 'ratio', 'investidx']  # compare: DART·KRX 로 대체한 것 (대조가 필요할 때만)
+_GROUPS = {'all': _MONTHLY_MODULES, 'compare': _COMPARE_MODULES}
+_ALL_MODULES = _COMPARE_MODULES                                   # 예전 이름 (다른 코드가 참조할 수 있어 남긴다)
 
 
 def _get_module_fns(module_name):
@@ -148,9 +164,9 @@ def _get_module_fns(module_name):
 
 def _get_indicator_order(module_name):
     """모듈에 해당하는 indicator_order 반환 ('all'이면 전체 합산)"""
-    if module_name == 'all':
+    if module_name in _GROUPS:
         combined = []
-        for mod in _ALL_MODULES:
+        for mod in _GROUPS[module_name]:
             combined.extend(MODULE_CONFIG[mod]['indicator_order'])
         return combined
     return MODULE_CONFIG[module_name]['indicator_order']
@@ -172,7 +188,7 @@ def process_single_stock(args):
     """
     stock_row, module_name = args
 
-    modules_to_process = _ALL_MODULES if module_name == 'all' else [module_name]
+    modules_to_process = _GROUPS.get(module_name, [module_name])
 
     code = stock_row['scode']
 
@@ -454,12 +470,15 @@ def _build_finance_sheets(df):
     return sheets
 
 
-def save_to_excel(df, module_name='snapshot', filename=None):
-    """DataFrame을 Excel 파일로 저장 (ratio/finance 모듈은 업종별 멀티시트)"""
+def save_to_excel(df, module_name='snapshot', filename=None, test=False):
+    """DataFrame을 Excel 파일로 저장 (ratio/finance 모듈은 업종별 멀티시트)
+
+    test=True 면 파일 이름에 _test 를 붙인다 — 몇 종목만 받은 시험 결과가 그 달의 전 종목 파일을 덮어쓰지 않게 한다.
+    """
     if filename is None:
         config = MODULE_CONFIG[module_name]
         now = datetime.now()
-        filename = f"./derived/{config['output_prefix']}_{now.year}_{now.month:02d}.xlsx"
+        filename = f"./derived/{config['output_prefix']}_{now.year}_{now.month:02d}{'_test' if test else ''}.xlsx"
 
     if module_name == 'ratio':
         sheets = _build_ratio_sheets(df)
@@ -485,13 +504,12 @@ def save_to_excel(df, module_name='snapshot', filename=None):
 if __name__ == "__main__":
     import sys
 
-    # python fngCollect.py snapshot                     -> snapshot 전종목 수집
-    # python fngCollect.py finance                      -> finance 전종목 수집
-    # python fngCollect.py ratio                        -> ratio 전종목 수집
-    # python fngCollect.py investidx                    -> investidx 전종목 수집
-    # python fngCollect.py all                          -> 전체 모듈 순차 수집
-    # python fngCollect.py snapshot test                -> snapshot 삼성전자만 테스트
-    # python fngCollect.py snapshot test 005930 000660  -> snapshot 지정 종목 테스트
+    # python fngCollect.py consensus                    -> 컨센서스 전종목 수집 (달마다)
+    # python fngCollect.py all                          -> 정기 수집 모듈 전체 (지금은 consensus 하나)
+    # python fngCollect.py compare                      -> 대조용 네 모듈(snapshot·finance·ratio·investidx) 차례로 수집
+    # python fngCollect.py snapshot | finance | ratio | investidx -> 대조용 모듈 하나만 수집
+    # python fngCollect.py consensus test               -> 삼성전자만 테스트
+    # python fngCollect.py consensus test 005930 000660 -> 지정 종목 테스트
 
     available = list(MODULE_CONFIG.keys())
     args = sys.argv[1:]
@@ -506,9 +524,12 @@ if __name__ == "__main__":
 
     print(f"모듈: {MODULE_CONFIG[module_name]['description']}")
 
-    # all 모드: 각 모듈을 독립적으로 수집하여 개별 파일로 저장
-    if module_name == 'all':
-        target_modules = _ALL_MODULES
+    if module_name in _COMPARE_MODULES or module_name == 'compare':
+        print("  ※ 대조용 모듈입니다. 정기 수집 대상이 아니며(2026-12-03), 전략은 이 파일을 읽지 않습니다.")
+
+    # 묶음 모드(all·compare): 각 모듈을 독립적으로 수집하여 개별 파일로 저장
+    if module_name in _GROUPS:
+        target_modules = _GROUPS[module_name]
         test_codes = rest[1:] if (rest and rest[0] == "test" and len(rest) > 1) else (['005930'] if (rest and rest[0] == "test") else None)
         is_test = rest and rest[0] == "test"
 
@@ -535,7 +556,7 @@ if __name__ == "__main__":
                 print(f"전체 종목 수: {len(mod_df)}")
                 print(f"전체 컬럼 수: {len(mod_df.columns)}")
                 print(f"\n=== Excel 저장 ===")
-                filename = save_to_excel(mod_df, module_name=mod)
+                filename = save_to_excel(mod_df, module_name=mod, test=bool(is_test))
                 print(f"OK 완료: {filename}")
             else:
                 print(f"ERROR [{mod}] 데이터 추출에 실패했습니다.")
@@ -563,7 +584,7 @@ if __name__ == "__main__":
             print(f"전체 컬럼 수: {len(final_df.columns)}")
 
             print(f"\n=== Excel 저장 ===")
-            filename = save_to_excel(final_df, module_name=module_name)
+            filename = save_to_excel(final_df, module_name=module_name, test=bool(rest and rest[0] == "test"))
 
             print(f"\nOK 성공적으로 완료되었습니다!")
             print(f"  파일: {filename}")

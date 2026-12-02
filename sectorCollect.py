@@ -206,7 +206,8 @@ FNGUIDE_WI26_ALIAS = {'비철,목재등': '비철금속', '건설,건축관련':
 def fillWI26FromSnapshot(df, snapshot_path=None):
     """와이즈인덱스 지수에 편입되지 않아 WI26 이 빈 종목을 FnGuide snapshot 의 WI26분야로 채운다.
 
-    먼저 derived/snapshot_YYYY_MM.xlsx 중 가장 최근 파일(또는 snapshot_path)을 쓰고,
+    먼저 달마다 받는 derived/consensus_YYYY_MM.xlsx, 그다음 derived/snapshot_YYYY_MM.xlsx 중
+    가장 최근 파일(또는 snapshot_path)을 쓰고,
     거기에도 없는 종목은 FnGuide Snapshot 페이지를 직접 읽는다 (월별 캐시 사용).
     채운 종목은 WI26출처 가 'fnguide' 가 된다.
     """
@@ -225,13 +226,17 @@ def fillWI26FromSnapshot(df, snapshot_path=None):
         df.loc[mask, 'WI26출처'] = 'fnguide'
         print(f'[WI26] {label}: {int(mask.sum())}개 종목 보충')
 
-    # 1) 이미 수집해 둔 snapshot 엑셀
-    path = snapshot_path or next(iter(sorted(glob.glob('derived/snapshot_*.xlsx'), reverse=True)), None)
-    if path:
-        snap = pd.read_excel(path, dtype={'종목코드': str})
+    # 1) 이미 수집해 둔 FnGuide 엑셀. 달마다 받는 컨센서스 파일을 먼저 쓰고(같은 WI26분야 값이 들어 있다),
+    #    그다음 snapshot 파일(2026-12 부터 정기 수집 중단 — 남아 있는 마지막 파일)을 쓴다.
+    def newest(pattern):
+        return next(iter(sorted((f for f in glob.glob(pattern) if not f.endswith('_test.xlsx')), reverse=True)), None)
+    paths = [snapshot_path] if snapshot_path else [newest('derived/consensus_2*.xlsx'), newest('derived/snapshot_2*.xlsx')]
+    for path in filter(None, paths):
+        snap = pd.read_excel(path, usecols=lambda c: c in ('종목코드', 'WI26분야'), dtype={'종목코드': str})
         if 'WI26분야' in snap.columns:
+            snap['종목코드'] = snap['종목코드'].str.zfill(6)
             snap = snap.dropna(subset=['WI26분야']).drop_duplicates('종목코드')
-            apply(dict(zip(snap['종목코드'], snap['WI26분야'])), f'FnGuide snapshot 엑셀({path})')
+            apply(dict(zip(snap['종목코드'], snap['WI26분야'])), f'FnGuide 엑셀({path})')
 
     # 2) 엑셀에 없는 종목(리츠·인프라펀드·신규상장 등 종목 리스트에서 빠진 것)은 Snapshot 페이지를 직접 읽는다
     from bs4 import BeautifulSoup

@@ -16,7 +16,8 @@
 #   (Greenblatt 원본: 시장 전체 대상, 금융·유틸리티 제외 권고)
 #
 # 필터 조건 (STRATEGY_CONFIG["greenblatt"] 참조):
-#   - EV/EBIT > 0, ROIC > 0  (음수 = 적자 → 제외)
+#   - ROIC > 0, EV/EBIT 값 있음 (빈 값 = 영업적자 → 제외)
+#   - EV/EBIT < 0 (영업흑자인데 EV 음수) 종목은 수익수익률 공동 1위로 넣고 '비고' 열에 적는다 (include_negative_ev)
 #   - 부채비율 <= max_debt_ratio (기본값 150%)
 #   - Top N 선정 (기본값 30)
 
@@ -47,10 +48,11 @@ def strategy_greenblatt(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     result["ROIC_사용"] = pd.to_numeric(result[roic_col], errors="coerce")
 
     # EV 배수가 빈 값이면 영업적자(또는 자료 없음), 음수이면 영업흑자인데 EV가 음수(순현금 > 시가총액)인 종목이다.
-    #   EV 음수 종목은 기본으로 뺀다 — 이론상 가장 싼 종목이지만, 이자부부채가 덜 잡힌 종목일 수도 있어서다.
-    #   include_negative_ev = True 면 수익수익률 1위(공동)로 넣는다.
+    #   include_negative_ev = True (2026-12-03 부터 기본): EV 음수 종목을 수익수익률 1위(공동)로 넣고 '비고' 열에 적는다.
+    #     이론상 가장 싼 종목이지만 이자부부채가 덜 잡힌 종목일 수도 있어, 비고를 보고 종목마다 확인한다.
+    #   False 면 뺀다.
     neg_ev = result["EV배수_사용"] < 0
-    ok_ev = (result["EV배수_사용"] > 0) | (neg_ev if cfg.get("include_negative_ev", False) else False)
+    ok_ev = (result["EV배수_사용"] > 0) | (neg_ev if cfg.get("include_negative_ev", True) else False)
     result = result[
         result["ROIC_사용"].notna() & ok_ev & (result["ROIC_사용"] > 0)
     ].copy()
@@ -74,6 +76,31 @@ def strategy_greenblatt(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     result["ROIC_랭크"] = result["ROIC_사용"].rank(ascending=False)
     result["Magic_랭크합"] = result["EY_랭크"] + result["ROIC_랭크"]
 
+    # 비고: 종목마다 따로 알아야 할 것을 적는 열 (지금은 EV 음수 종목)
+    #   참고 숫자(억원)는 전략 입력 표에 있는 최근 분기 재무상태표·최근 거래일 시가총액이다.
+    def _amt(idx, col):
+        v = pd.to_numeric(result.at[idx, col], errors="coerce") if col in result.columns else float("nan")
+        return None if pd.isna(v) else float(v)
+
+    #   EV 배수는 최근 사업연도 말 재무상태표와 최근 종가로 계산한 값이라(dartRatio.py), 그 뒤 분기에 현금이 줄었으면
+    #   지금은 EV 가 양수일 수 있다. 그래서 최근 분기 값으로 다시 계산한 EV 를 함께 적는다.
+    def _note(idx):
+        if not result.at[idx, "EV_음수"]:
+            return ""
+        note = "EV 음수(최근 사업연도 말 재무 + 최근 종가 기준): 순현금이 시가총액보다 큰 영업흑자 종목 → 수익수익률 공동 1위로 넣음."
+        if str(result.at[idx, "종목코드"]).startswith("9"):
+            return note + " 외국 기업(외화 표시 재무제표)이라 환산·주식수 조정이 맞는지 확인 필요"
+        cap, cash, debt = _amt(idx, "시가총액_억원"), _amt(idx, "DART_현금및현금성자산"), _amt(idx, "DART_이자부부채")
+        if None in (cap, cash, debt):
+            return note + " 이자부부채가 덜 잡혔거나 현금이 묶여 있는지 확인"
+        ev_q = cap + debt + (_amt(idx, "DART_비지배지분") or 0) - cash
+        note += f" 최근 분기: 시가총액 {cap:,.0f}억 · 현금 {cash:,.0f}억 · 이자부부채 {debt:,.0f}억 → EV {ev_q:+,.0f}억."
+        if ev_q > 0:
+            return note + " 최근 분기 기준으로는 EV 양수 — 연말 이후 현금이 줄었거나 부채가 늘었다. 싸다고 보기 전에 확인 필요"
+        return note + " 최근 분기 기준으로도 음수. 이자부부채가 덜 잡혔거나 현금이 묶여 있는지(자회사 현금·예수금) 확인"
+    result["비고"] = [_note(i) for i in result.index]
+    n_neg_all = int(result["EV_음수"].sum())
+
     # Top N 선정
     top_n = cfg.get("top_n", 30)
     result = result.nsmallest(top_n, "Magic_랭크합")
@@ -82,15 +109,14 @@ def strategy_greenblatt(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     result["Greenblatt_점수"] = _normalize(1 / result["Magic_랭크합"])
 
     output_cols = ["종목코드", "종목명", "마켓분야", "WI26분야", "KRICS섹터", "KRICS산업그룹",
-                   "수익수익률", "EV_음수", "ROIC_사용", "EY_랭크", "ROIC_랭크",
-                   "Magic_랭크합", "Greenblatt_점수"]
+                   "수익수익률", "ROIC_사용", "EY_랭크", "ROIC_랭크",
+                   "Magic_랭크합", "Greenblatt_점수", "비고"]
     if "부채비율_사용" in result.columns:
         output_cols.insert(output_cols.index("수익수익률") + 1, "부채비율_사용")
-    if not result["EV_음수"].any():
-        output_cols.remove("EV_음수")
     output_cols = [c for c in output_cols if c in result.columns]
 
-    print(f"  📊 Greenblatt 전략: {len(result)}개 종목 선정 ({ev_metric} 기준)")
+    print(f"  📊 Greenblatt 전략: {len(result)}개 종목 선정 ({ev_metric} 기준). "
+          f"EV 음수 영업흑자 종목: 후보 {n_neg_all}개 중 {int(result['EV_음수'].sum())}개 선정")
     return result[output_cols].rename(columns={
         "ROIC_사용": "ROIC(%)",
         "부채비율_사용": "부채비율(%)",

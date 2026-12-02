@@ -95,6 +95,30 @@ def build_composite_score(
     return result
 
 
+def _greenblatt_negative_ev(base: pd.DataFrame, cfg: dict, selected: pd.DataFrame) -> pd.DataFrame:
+    """Greenblatt 후보 중 EV 음수(순현금 > 시가총액) 영업흑자 종목 전체와 순위 — 결과 엑셀의 'Greenblatt_EV음수' 시트.
+
+    상위 N개에 든 종목은 Greenblatt 시트의 '비고'에도 적힌다. 여기에는 N개 밖 종목까지 모두 넣어,
+    EV 음수 종목이 순위에서 어디쯤인지 볼 수 있게 한다. (공통·가치함정 필터에서 빠진 종목은 들어 있지 않다)
+    """
+    if not cfg.get("enabled", True) or not cfg.get("include_negative_ev", True) or base.empty:
+        return pd.DataFrame()
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()):
+        full = strategy_greenblatt(base, {**cfg, "top_n": 10 ** 9})
+    if full.empty or "비고" not in full.columns:
+        return pd.DataFrame()
+    full = full.assign(Greenblatt_순위=full["Magic_랭크합"].rank(method="min").astype(int), 후보수=len(full))
+    neg = full[full["비고"] != ""].copy()
+    if neg.empty:
+        return pd.DataFrame()
+    picked = set(selected["종목코드"]) if not selected.empty else set()
+    neg["선정"] = neg["종목코드"].map(lambda c: "선정" if c in picked else "순위 밖")
+    cols = ["종목코드", "종목명", "마켓분야", "WI26분야", "KRICS섹터", "KRICS산업그룹", "선정", "Greenblatt_순위", "후보수",
+            "부채비율(%)", "ROIC(%)", "EY_랭크", "ROIC_랭크", "Magic_랭크합", "비고"]
+    return neg[[c for c in cols if c in neg.columns]].sort_values("Greenblatt_순위")
+
+
 # =============================================================================
 # 전략 실행 통합 함수
 # =============================================================================
@@ -142,6 +166,7 @@ def run_all_strategies(config: dict, strategy_cfg: dict, composite_weights: dict
     print("\n[3/5] Greenblatt Magic Formula")
     results["greenblatt"] = strategy_greenblatt(base, strategy_cfg.get("greenblatt", {})) \
         if strategy_cfg.get("greenblatt", {}).get("enabled", True) else pd.DataFrame()
+    results["greenblatt_neg_ev"] = _greenblatt_negative_ev(base, strategy_cfg.get("greenblatt", {}), results["greenblatt"])
 
     print("\n[4/5] 멀티팩터 스코어링")
     results["multifactor"] = strategy_multifactor(base, strategy_cfg.get("multifactor", {})) \

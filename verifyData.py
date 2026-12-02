@@ -7,7 +7,9 @@
 사용:
   python verifyData.py              # 내부 점검 + 이미 있는 파일끼리의 외부 대조 (API 호출 없음)
   python verifyData.py kb           # + KB증권 EPS·BPS·PER·PBR 표본 대조 (종목 60개, KB API 호출)
-  python verifyData.py fnguide      # + DART↔FnGuide 칸 단위 대조 (scripts/compare_*.py 실행. 그 달 FnGuide 파일이 있어야 한다)
+  python verifyData.py fnguide      # + DART↔FnGuide 칸 단위 대조 (scripts/compare_*.py 실행)
+                                    #   2026-12-03 부터 FnGuide 재무·비율은 달마다 받지 않는다. DART 집계 규칙을 고쳤을 때만
+                                    #   python fngCollect.py compare 로 새로 받아 대조한다. 받지 않으면 마지막 파일(2026-11)과 대조한다
   python verifyData.py kb fnguide   # 전부
 
 점검 항목:
@@ -15,7 +17,9 @@
               유동 금융자산 > 유동자산 · 재무상태표와 손익의 기준기간 불일치 · 시가총액 기준일
   [2층 파생]  DART 주식수 × 종가와 KRX 시가총액이 20% 넘게 다른 종목 · PER·PBR 빈칸 · 팩터 점수 종목 수
   [3층 외부]  FnGuide 컨센서스 종목 수 · KIS 투자의견 목표주가와 FnGuide 컨센서스 목표주가 대조 ·
-              KIS 추정실적(매출액·영업이익·EPS)과 FnGuide 컨센서스 추정치 대조
+              KIS 추정실적(매출액·영업이익·EPS·순이익)과 FnGuide 컨센서스 추정치 대조 ·
+              컨센서스 추정치 검증(check_consensus): 파일 안 일관성 · 실적 칸 ↔ DART · 지난달 파일과의 연속성 ·
+              과거 실적의 컨센서스 대비 차이 · 3분기 누적 진행률 · 3개월 전 대비 추정치 변화
   [4층 대조]  KB 주당 지표 표본(선택) · DART↔FnGuide 재무·재무비율 일치율(선택)
 
 판정은 '정상' / '확인 필요' 두 가지다. '확인 필요'가 곧 오류라는 뜻은 아니고, 해당 시트의 종목을 한 번 봐야 한다는 뜻이다
@@ -196,6 +200,148 @@ def check_layer3(rep, corp):
         x = pd.concat([only_f.assign(구분='FnGuide만'), only_k.assign(구분='KIS만')])
         rep.sheets.append(('목표주가_한쪽만', x.reset_index(drop=True)))
     check_estimate(rep, con)
+    check_consensus(rep, con)
+
+
+def _num(s):
+    return pd.to_numeric(s, errors='coerce')
+
+
+def _pct(a, b):
+    """(a / b - 1) × 100. b 가 0 이하이면 빈 값 (부호가 바뀌는 값은 비율이 뜻이 없다)."""
+    a, b = _num(a), _num(b)
+    return ((a / b - 1) * 100).where(b > 0).round(1)
+
+
+def check_consensus(rep, con):
+    """FnGuide 컨센서스 추정치 검증 — 값이 제대로 들어왔는지, 그리고 얼마나 믿을 만한지.
+
+    ① 파일 안에서 같은 값이 두 번 나오는 칸끼리 같은가 ({Y}E_ 열과 추정_..._현재 열)
+    ② 실적 칸(직전 연도)이 DART 값과 같은가 — 파싱·단위·종목 매칭 확인
+    ③ 지난달 파일의 '현재' 값과 이번 달 파일의 '1개월전' 값이 이어지는가
+    ④ 과거 3년 실적이 컨센서스에서 얼마나 벗어났는가 (FnGuide '컨센서스대비(%)')
+    ⑤ DART 3분기 누적 실적이 올해 추정치의 몇 %인가 (진행률)
+    ⑥ 3개월 전보다 추정치가 오른 종목·내린 종목 (참고)
+    """
+    y = con['추정연도'].dropna().astype(str).str[:4]
+    y = y[y.str.isdigit()]
+    if y.empty:
+        rep.add('3층', '컨센서스 추정치', '추정연도가 있는 종목 없음', ok=False)
+        return
+    Y = y.mode().iloc[0]                                   # 가장 많은 추정연도 (12월 결산)
+    c = con[con['추정연도'].astype(str).str[:4] == Y].copy()
+    c = c[_num(c.get('리포트수')).fillna(0) > 0]
+    PY = str(int(Y) - 1)
+    key = ['종목코드', '종목명', '추정연도', '리포트수']
+
+    # ① 파일 안 일관성
+    rows = []
+    for it in ('매출액', '영업이익', 'EPS(원)'):
+        a, b = f'{Y}E_{it}', f'추정_{it}_현재'
+        if a in c.columns and b in c.columns:
+            x = c[c[a].notna() & c[b].notna()]
+            rows.append((it, len(x), int(((_num(x[a]) - _num(x[b])).abs() <= _num(x[b]).abs() * 0.001 + 0.01).sum())))
+    if rows:
+        ok = all(n == 0 or same / n >= 0.99 for _, n, same in rows)
+        rep.add('3층', f'컨센서스 {Y}E 값과 추이표 현재 값', ' · '.join(f'{it} {same}/{n}' for it, n, same in rows),
+                '99% 이상 같아야 한다', ok, '같은 화면의 두 표에서 따로 읽은 값이다. 다르면 파싱이 어긋난 것')
+
+    # ② 실적 칸 ↔ DART
+    fin, _ = _read('derived/dart_finance_2*.xlsx')
+    rat, _ = _read('derived/dart_ratio_2*.xlsx')
+    if fin is not None and rat is not None:
+        d = c[key + [k for k in (f'{PY}_매출액', f'{PY}_영업이익', f'{PY}_당기순이익(지배)', f'{PY}_EPS(원)') if k in c.columns]]
+        d = d.merge(fin[['종목코드', f'{PY}(연간)_매출액', f'{PY}(연간)_영업이익']], on='종목코드', how='left')
+        d = d.merge(rat[['종목코드', f'{PY}_지배주주순이익(억원)', f'{PY}_EPS(원)', f'{PY}_기본EPS(원)']],
+                    on='종목코드', how='left', suffixes=('', '_DART'))
+        pairs = [('매출액', f'{PY}_매출액', f'{PY}(연간)_매출액'), ('영업이익', f'{PY}_영업이익', f'{PY}(연간)_영업이익'),
+                 ('순이익(지배)', f'{PY}_당기순이익(지배)', f'{PY}_지배주주순이익(억원)'),
+                 ('EPS', f'{PY}_EPS(원)', f'{PY}_EPS(원)_DART'), ('기본EPS', f'{PY}_EPS(원)', f'{PY}_기본EPS(원)')]
+        txt, okv = [], {}
+        for name, f, k in pairs:
+            if f in d.columns and k in d.columns:
+                d[f'{name}_차이(%)'] = _pct(d[k], d[f])
+                v = d[f'{name}_차이(%)'].dropna()
+                if len(v):
+                    okv[name] = (v.abs() <= 1).mean() * 100
+                    txt.append(f'{name} {okv[name]:.0f}% ({len(v)})')
+        rep.add('3층', f'컨센서스 {PY} 실적 칸 vs DART (1% 이내 비율)', ' · '.join(txt), '매출액·영업이익 90% 이상',
+                okv.get('매출액', 0) >= 90 and okv.get('영업이익', 0) >= 90,
+                'FnGuide 컨센서스 화면의 실적 값과 DART 계산값. 차이(%)는 DART ÷ FnGuide - 1. '
+                'EPS 는 주식수 정의(가중평균·자기주식)가 달라 덜 맞는다',
+                d.sort_values('영업이익_차이(%)', key=lambda s: -s.abs()) if '영업이익_차이(%)' in d.columns else d, '컨센서스_실적대조')
+
+        # ⑤ 진행률: DART 3분기 누적 ÷ 올해 추정치
+        q = [k for k in fin.columns if re.match(rf'^{Y}/\dQ\(누적\)_매출액$', k)]
+        if q:
+            last = sorted(q)[-1]
+            n_q = int(last[5])
+            p = c[c['추정연도'].astype(str).str[5:7] == '12'][key + [f'{Y}E_매출액', f'{Y}E_영업이익']].merge(
+                fin[['종목코드', last, last.replace('매출액', '영업이익')]], on='종목코드')
+            p['매출액_진행률(%)'] = (_num(p[last]) / _num(p[f'{Y}E_매출액']) * 100).where(_num(p[f'{Y}E_매출액']) > 0).round(1)
+            op_e = _num(p[f'{Y}E_영업이익'])
+            p['영업이익_진행률(%)'] = (_num(p[last.replace('매출액', '영업이익')]) / op_e * 100).where(op_e > 0).round(1)
+            v = p['매출액_진행률(%)'].dropna()
+            exp = n_q * 25
+            out = p[(p['매출액_진행률(%)'] < exp - 15) | (p['매출액_진행률(%)'] > exp + 15)]
+            vo = p['영업이익_진행률(%)'].dropna()
+            rep.add('3층', f'{Y} {n_q}분기 누적 실적 ÷ {Y}E 추정치 (진행률)',
+                    f'매출액 중앙값 {v.median():.0f}% · {exp - 15}~{exp + 15}% 밖 {len(out)}/{len(v)}종목 · 영업이익 중앙값 {vo.median():.0f}%',
+                    f'매출액 진행률이 {exp - 15}~{exp + 15}% 밖인 종목 15% 이하', len(out) <= len(v) * 0.15,
+                    f'{n_q}분기까지면 {exp}% 안팎이 정상. 크게 벗어나면 4분기에 실적이 몰리는 회사이거나, '
+                    '추정치가 오래됐거나, 연결·별도 기준이 다른 것', p.sort_values('매출액_진행률(%)'), '컨센서스_진행률')
+
+    # ③ 지난달 파일과 이어지는가
+    files = sorted(f for f in glob.glob('derived/consensus_2*.xlsx') if not f.endswith('_test.xlsx'))
+    if len(files) >= 2:
+        prev = pd.read_excel(files[-2], dtype={'종목코드': str})
+        prev['종목코드'] = prev['종목코드'].str.zfill(6)
+        its = [it for it in ('매출액', '영업이익', 'EPS(원)', '목표주가(원)') if f'추정_{it}_1개월전' in c.columns]
+        m = c[key + ['추정기준일'] + [f'추정_{it}_1개월전' for it in its]].merge(
+            prev[['종목코드', '추정연도', '추정기준일'] + [f'추정_{it}_현재' for it in its]],
+            on='종목코드', suffixes=('', '_지난달'))
+        m = m[m['추정연도'] == m['추정연도_지난달']]
+        txt = []
+        for it in its:
+            m[f'{it}_차이(%)'] = _pct(m[f'추정_{it}_1개월전'], m[f'추정_{it}_현재'])
+            v = m[f'{it}_차이(%)'].dropna()
+            txt.append(f'{it} {(v.abs() <= 5).mean() * 100:.0f}%')
+        v = m['매출액_차이(%)'].dropna()
+        rep.add('3층', "지난달 '현재' 값 vs 이번 달 '1개월전' 값 (5% 이내 비율)", ' · '.join(txt) + f' ({len(m)}종목)',
+                '매출액 90% 이상', (v.abs() <= 5).mean() >= 0.9 if len(v) else False,
+                f'{os.path.basename(files[-2])} 와 {os.path.basename(files[-1])}. 두 시점이 정확히 한 달 차이는 아니라 '
+                '조금씩 다르다. 크게 다르면 FnGuide 가 지난 값을 고쳐 쓴 것',
+                m.sort_values('영업이익_차이(%)', key=lambda s: -s.abs()), '컨센서스_월간연속')
+
+    # ④ 과거 적중도: 실적이 컨센서스에서 벗어난 정도
+    rows = []
+    for yr in range(int(Y) - 3, int(Y)):
+        for it in ('매출액', '영업이익', '당기순이익'):
+            k = f'{yr}_{it}_컨센서스대비(%)'
+            if k in con.columns:
+                v = _num(con[k]).dropna()
+                if len(v):
+                    rows.append({'연도': yr, '항목': it, '종목 수': len(v), '중앙값(%)': round(v.median(), 1),
+                                 '절댓값 중앙값(%)': round(v.abs().median(), 1),
+                                 '5% 이내(%)': round((v.abs() <= 5).mean() * 100), '10% 이내(%)': round((v.abs() <= 10).mean() * 100),
+                                 '20% 넘게 밑돈 종목(%)': round((v < -20).mean() * 100), '20% 넘게 웃돈 종목(%)': round((v > 20).mean() * 100)})
+    if rows:
+        acc = pd.DataFrame(rows)
+        last = acc[acc['연도'] == acc['연도'].max()].set_index('항목')
+        rep.add('3층', f'과거 실적의 컨센서스 대비 차이 ({acc["연도"].min()}~{acc["연도"].max()})',
+                f'{acc["연도"].max()}년 10% 이내: ' + ' · '.join(f'{it} {int(last.loc[it, "10% 이내(%)"])}%' for it in last.index)
+                + ' / 중앙값: ' + ' · '.join(f'{it} {last.loc[it, "중앙값(%)"]:+.1f}%' for it in last.index),
+                '참고', True,
+                "FnGuide 가 주는 '컨센서스대비(%)' = 실적이 발표 직전 컨센서스보다 얼마나 높았나. "
+                '발표 직전 값 기준이라 1년 전에 본 추정치의 오차는 이보다 크다', acc, '컨센서스_과거적중')
+
+    # ⑥ 3개월 전 대비 추정치 변화 (참고)
+    if '추정_영업이익_3개월전' in c.columns:
+        ch = _pct(c['추정_영업이익_현재'], c['추정_영업이익_3개월전']).dropna()
+        if len(ch):
+            rep.add('3층', f'{Y}E 영업이익 추정치: 3개월 전 대비',
+                    f'5% 넘게 상향 {(ch > 5).mean() * 100:.0f}% · 5% 넘게 하향 {(ch < -5).mean() * 100:.0f}% · 중앙값 {ch.median():+.1f}% ({len(ch)}종목)',
+                    '참고', True, '추정치가 얼마나 움직이는지 보는 값. 월별 파일이 쌓이면 상·하향 비율을 종목별로 볼 수 있다')
 
 
 def check_estimate(rep, con):
@@ -218,9 +364,14 @@ def check_estimate(rep, con):
             f, k = pd.to_numeric(r.get(f'{y}E_{it}'), errors='coerce'), pd.to_numeric(r.get(f'{y}E_{it}_KIS'), errors='coerce')
             row[f'FnGuide_{it}'], row[f'KIS_{it}'] = f, k
             row[f'{it}_차이(%)'] = round((k / f - 1) * 100, 1) if pd.notna(f) and pd.notna(k) and f > 0 else None
-        py = str(int(y) - 1)        # 직전 연도 실적: 단위·종목 매칭이 맞는지 보는 값
-        f, k = pd.to_numeric(r.get(f'{py}_매출액'), errors='coerce'), pd.to_numeric(r.get(f'{py}_매출액_KIS'), errors='coerce')
-        row['직전연도_매출액_차이(%)'] = round((k / f - 1) * 100, 1) if pd.notna(f) and pd.notna(k) and f > 0 else None
+        # 순이익: KIS 당기순이익은 지배주주 기준이라 FnGuide 당기순이익(지배)와 비교한다
+        f, k = pd.to_numeric(r.get(f'{y}E_당기순이익(지배)'), errors='coerce'), pd.to_numeric(r.get(f'{y}E_당기순이익_KIS'), errors='coerce')
+        row['FnGuide_순이익(지배)'], row['KIS_순이익'] = f, k
+        row['순이익_차이(%)'] = round((k / f - 1) * 100, 1) if pd.notna(f) and pd.notna(k) and f > 0 else None
+        py = str(int(y) - 1)        # 직전 연도 실적: 단위·종목 매칭·정의가 같은지 보는 값
+        for it, name in (('매출액', '매출액'), ('EPS(원)', 'EPS')):
+            f, k = pd.to_numeric(r.get(f'{py}_{it}'), errors='coerce'), pd.to_numeric(r.get(f'{py}_{it}_KIS'), errors='coerce')
+            row[f'직전연도_{name}_차이(%)'] = round((k / f - 1) * 100, 1) if pd.notna(f) and pd.notna(k) and f > 0 else None
         rows.append(row)
     d = pd.DataFrame(rows)
     if d.empty:
@@ -229,11 +380,15 @@ def check_estimate(rep, con):
     within = {it: (d[f'{it}_차이(%)'].dropna().abs() <= 10).mean() * 100 for it in items}
     n = {it: int(d[f'{it}_차이(%)'].notna().sum()) for it in items}
     prev = d['직전연도_매출액_차이(%)'].dropna()
+    prev_eps = d['직전연도_EPS_차이(%)'].dropna()
+    ni = d['순이익_차이(%)'].dropna()
     rep.add('3층', 'KIS 추정실적 vs FnGuide 컨센서스 (10% 이내 비율)',
-            ' · '.join(f'{it} {within[it]:.0f}% ({n[it]}종목)' for it in items), '매출액 10% 이내 80% 이상',
+            ' · '.join(f'{it} {within[it]:.0f}% ({n[it]}종목)' for it in items)
+            + f' · 순이익(지배) {(ni.abs() <= 10).mean() * 100:.0f}% ({len(ni)}종목)', '매출액 10% 이내 80% 이상',
             within['매출액'] >= 80,
-            f'직전 연도 실적 매출액이 1% 이내로 같은 종목 {(prev.abs() <= 1).mean() * 100:.0f}% ({len(prev)}종목). '
-            'KIS는 증권사 1곳의 추정이고 추정일이 달라 컨센서스와 똑같지는 않다',
+            f'직전 연도 실적이 1% 이내로 같은 종목: 매출액 {(prev.abs() <= 1).mean() * 100:.0f}% ({len(prev)}종목) · '
+            f'EPS {(prev_eps.abs() <= 1).mean() * 100:.0f}% ({len(prev_eps)}종목). 이미 나온 실적의 EPS 도 다르면 '
+            '추정이 아니라 EPS 정의(주식수)가 다른 것이다. KIS는 증권사 1곳의 추정이고 추정일이 달라 컨센서스와 똑같지는 않다',
             d.sort_values('영업이익_차이(%)', key=lambda s: -s.abs()), '추정실적_대조')
 
 
@@ -276,36 +431,48 @@ def check_kb(rep, rat, cap):
 
 
 def check_fnguide(rep):
-    """DART↔FnGuide 칸 단위 대조 (scripts/compare_*.py). 가장 최근 dart 파일과 같은 달의 FnGuide 파일끼리 맞춘다."""
+    """DART↔FnGuide 칸 단위 대조 (scripts/compare_*.py). 가장 최근 dart 파일을 가장 최근 FnGuide 대조용 파일과 맞춘다.
+
+    FnGuide 재무·비율은 2026-12-03 부터 달마다 받지 않는다(python fngCollect.py compare 로 필요할 때만).
+    그래서 dart 파일과 달이 다를 수 있고, 그때는 메모에 FnGuide 파일의 달을 적는다.
+    """
+    def fng_month(prefixes):
+        """prefixes 의 FnGuide 파일이 모두 있는 가장 최근 달 ('2026_11'). 없으면 None."""
+        months = None
+        for p in prefixes:
+            found = {m.group(1) for f in glob.glob(f'derived/{p}_2*.xlsx')
+                     if (m := re.fullmatch(rf'{p}_(\d{{4}}_\d{{2}})\.xlsx', os.path.basename(f)))}
+            months = found if months is None else months & found
+        return max(months) if months else None
+
     p_fin, p_rat = _latest('derived/dart_finance_2*.xlsx'), _latest('derived/dart_ratio_2*.xlsx')
     jobs = []
     if p_fin:
-        month = re.search(r'(\d{4}_\d{2})', p_fin).group(1)
-        fng = f'derived/finance_{month}.xlsx'
-        jobs.append(('재무(손익·현금흐름)', 'scripts/compare_dart_fnguide.py', [p_fin, fng], [fng],
-                     f'derived/dart_finance_compare_{month}_vs_finance_{month}.xlsx'))
+        fm = fng_month(['finance'])
+        jobs.append(('재무(손익·현금흐름)', 'scripts/compare_dart_fnguide.py', [p_fin, f'derived/finance_{fm}.xlsx'], fm,
+                     re.search(r'(\d{4}_\d{2})', p_fin).group(1), 'derived/dart_finance_compare_*.xlsx'))
     if p_rat:
-        month = re.search(r'(\d{4}_\d{2})', p_rat).group(1)
-        need = [f'derived/{p}_{month}.xlsx' for p in ('finance_ratio', 'snapshot', 'invest_idx')]
-        jobs.append(('재무비율·주당 지표', 'scripts/compare_dart_ratio.py', [p_rat, month], need,
-                     f'derived/dart_ratio_compare_{month}_vs_fnguide_{month}.xlsx'))
-    for name, script, args, need, out in jobs:
-        lack = [f for f in need + [script] if not os.path.exists(f)]
-        if lack:
+        fm = fng_month(['finance_ratio', 'snapshot', 'invest_idx'])
+        jobs.append(('재무비율·주당 지표', 'scripts/compare_dart_ratio.py', [p_rat, fm], fm,
+                     re.search(r'(\d{4}_\d{2})', p_rat).group(1), 'derived/dart_ratio_compare_*.xlsx'))
+    for name, script, args, fm, dm, out_glob in jobs:
+        if fm is None or not os.path.exists(script):
             rep.add('4층', f'DART↔FnGuide {name}', '건너뜀', ok=False,
-                    memo='없는 파일: ' + ', '.join(lack) + ' — 그 달 FnGuide 수집(python fngCollect.py)을 먼저 실행')
+                    memo=f'{script} 또는 FnGuide 대조용 파일이 없다 — python fngCollect.py compare 로 받는다')
             continue
+        started = dt.datetime.now().timestamp() - 1
         r = subprocess.run([sys.executable, script] + args, capture_output=True, text=True, encoding='utf-8',
                            errors='replace', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
-        if r.returncode != 0 or not os.path.exists(out):
-            found = sorted(glob.glob(out.replace('.xlsx', '*.xlsx')))
-            if r.returncode != 0 or not found:
-                rep.add('4층', f'DART↔FnGuide {name}', '실패', ok=False, memo=(r.stderr or r.stdout)[-200:])
-                continue
-            out = found[-1]
+        made = sorted((f for f in glob.glob(out_glob) if os.path.getmtime(f) >= started), key=os.path.getmtime)
+        if r.returncode != 0 or not made:
+            rep.add('4층', f'DART↔FnGuide {name}', '실패', ok=False, memo=(r.stderr or r.stdout)[-200:])
+            continue
+        out = made[-1]
         s = pd.read_excel(out, sheet_name='요약')
         rep.sheets.append((f'FnGuide대조_{name[:6]}'[:31], s))
         txt = ' · '.join(f'{a}: {b}' for a, b in zip(s.iloc[:, 0].astype(str), s.iloc[:, 1].astype(str)))[:400]
+        if fm != dm:
+            txt = f'FnGuide 는 마지막 대조용 수집분({fm})이다 (정기 수집 중단, DART 파일은 {dm}). ' + txt
         rep.add('4층', f'DART↔FnGuide {name}', os.path.basename(out), memo=txt)
 
 
