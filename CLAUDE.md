@@ -135,6 +135,23 @@ python agent_main.py
 python backtest/tenbagger.py --start 2020-03-19 --end 2025-12-30
 ```
 
+정기보고서 원문 다운로드 (2026-12-04, `dartReport.py`): 종목코드나 회사명으로 사업·반기·분기보고서 최종본을 받아 `E:\Investment\gen\{회사명}\DART공시\`에 둔다(`.env`의 `INVEST_GEN_DIR`로 변경). `pdf`는 DART 웹의 PDF 다운로드(본문+첨부 합본, 스킬 입력용), `xml`은 OpenAPI `document.xml` 원본. 이미 받은 파일은 건너뛴다. **스킬 입력용은 PDF만 받는다**(페이지 출처 필요, XML은 본문 중복 + 별첨 감사보고서뿐 → 코드 파싱이 필요할 때만).
+PDF 옆에 같은 이름의 `.txt`(맨 위 목차 섹션→쪽, 쪽마다 `===== p.N =====`, N = PDF 하단 'Page N')를 함께 만든다(`pypdf`, 없으면 `pdftotext`; `--no-text`로 끔). `company-analysis-kr` 스킬은 한국 기업이면 이 폴더를 먼저 보고, 없으면 `dartReport.py {회사} -n 3`을 실행해 `.txt`로 모드 B(쪽 출처) 분석을 한다. 저장 위치 기본값: `INVEST_GEN_DIR` → `E:\Investment\gen` → NFAV 옆 `Investment/gen`(원격 연결 환경).
+```bash
+python dartReport.py 005930                                  # 최근 사업보고서 1건, PDF
+python dartReport.py 삼성전자 SK하이닉스 -n 3                # 최근 3개년 PDF
+python dartReport.py 005930 --kind 사업 반기 분기 --from 2023 --to 2025
+```
+
+DART 팩 (2026-12-05, `dartPack.py`): 스킬에 넣을 숫자를 API로 뽑는다 → `gen\{회사명}\DART공시\DART팩_FY{연도}.md`(+ .json). 기업개황, 핵심 재무 5년(각 연도 사업보고서 당기 값, 연결 우선: 매출·영업이익·지배주주순이익·영업CF·CapEx·FCF·이자부부채·현금·순차입금·부채총계), 배당 3년, 주식 수·자기주식 3년, 최대주주, 사업보고서 .txt 목차 쪽. 사업보고서 PDF(3개년)도 없으면 받는다. 캐시는 `derived/dart_cache`(dartFinance와 공유). 글은 PDF 텍스트, 숫자는 팩으로 나눈 이유는 `E:\Investment\dart-투자정보-자동화-설계초안.md` 머리 표시.
+```bash
+python dartPack.py 삼성전기                    # 사업보고서 PDF 3개년 + 팩
+python dartPack.py 005930 000660 --no-report   # 팩만
+python dartPack.py --result latest --top 10    # 최신 전략 결과(종합랭킹) 상위 10종목 일괄 (--sheet NFAV 등)
+```
+- `dartReport.find_corp`는 KRX 상장 목록(`corpCode/corplist_merged_*.xlsx` 최신)을 먼저 찾고, 없을 때만 상장폐지 회사까지 본다(2026-12-05).
+- `dartReport.fetch_document(rcept_no)`: 공시 원문 zip 바이트(한도 초과 020은 RuntimeError). `backtest/tb_contract_docs.py`도 이것을 쓴다(2026-12-05 공용화).
+
 모듈 뒤에 `test 종목코드`를 붙이면 그 종목만 시험 수집한다(결과 파일 이름에 `_test`가 붙고 전략은 읽지 않는다). 예: `python apiCollect.py dart_ratio test 005930`. `fngCollect.py`도 같다(2026-12-03부터 — 그전에는 `_test`가 붙지 않아 시험 실행이 그 달 파일을 덮어썼다).
 
 DART 모듈은 진행 기록이 있으면 "남은 종목 0"으로 끝난다. 새 분기 보고서를 반영하거나 집계 규칙을 고친 뒤에는 `refresh`를 붙인다(응답 캐시는 그대로 쓴다). 순서: `dart_balance refresh` → `dart_finance refresh` → `dart_ratio refresh` → `factor`.
