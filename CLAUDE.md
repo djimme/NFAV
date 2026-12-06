@@ -37,7 +37,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `docs/NFAV 데이터 전환 현황.xlsx` | 커밋, 데이터 수집·생성, 할 일 변화 | `커밋 내역`(커밋마다 한 줄), `데이터 현황`(파일·기준일·종목 수), `할 일`(상태·메모), `전환 계획` |
 | `docs/NFAV 데이터 기반 재설계 검토 요약.html` | 구조·데이터 소스·결정 변경 | "현재" 절과 관련 절 |
 | `docs/종목 선정 전략 설명.html`, `strategy.md` | 전략 로직·파라미터 변경 | 해당 전략 설명 |
-| `docs/파일 정리 검토.html` | 파일·폴더·캐시 추가·삭제 | 해당 행 |
+| `docs/(완) 파일 정리 검토.html` | 갱신하지 않는다 (2026-12-06 정리 종료. 별도 지시가 있을 때만) | — |
 | `CLAUDE.md` | 실행 방법·코드 구조·캐시·규칙 변경 | 해당 절 |
 
 - `docs/NFAV 데이터 전환 현황.xlsx`는 Excel(COM)로 열어 고친다. openpyxl로 저장하면 상태 드롭다운(데이터 유효성)이 사라진다. 파일이 Excel에 열려 있어 저장하지 못하면 그 사실을 알린다.
