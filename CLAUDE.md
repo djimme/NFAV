@@ -4,11 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 투자 준비 사항 점검 (먼저 읽기)
 
-이 저장소는 투자 준비(데이터·코드·스킬) 작업의 일부다. 진행상황과 결정사항은 아래 점검표를 기준으로 한다.
+이 저장소는 투자 준비(데이터·코드·스킬) 작업의 일부다. 진행상황과 결정사항은 아래 점검표(대시보드)를 기준으로 한다. 정보 하나는 한 파일에만 적는다 (2026-12-07 정리).
 
-- 점검표: `E:\Investment\투자 준비 사항 점검.html` — 작업을 끝내면 해당 항목의 상태를 갱신하고 "점검 이력"에 한 줄 추가
-- 상세 기록: `docs/NFAV 데이터 기반 재설계 검토 요약.html`, `docs/NFAV 데이터 전환 현황.xlsx`
-- 운영 규칙: `E:\Investment\PROJECT_GUIDE.md`
+- 점검표(대시보드): `E:\Investment\투자 준비 사항 점검.html` — 단계별 상태, 지금 할 일, 정기 일정, **결정 대기(여기에만)**, 최근 이력 10줄
+- 장부: `docs/NFAV 데이터 전환 현황.xlsx` — 데이터 현황, 할 일(진행 중인 것만), 작업 기록(이력 전체), 커밋 내역, 완료한 일
+- 데이터 구조: `docs/NFAV 데이터 기반 재설계 검토 요약.html` — 층별 데이터·파일·쓰는 곳·점검 기준, 전략별 데이터, 전환 결과
+- 근거 보관: `docs/데이터 소스 참고.html` — 검증 수치, FnGuide 이용안내·수집 범위, 업종 분류
+- 운영 규칙: `E:\Investment\PROJECT_GUIDE.md`. 12/6 이전 판 관리 파일은 `docs/_보관/`
 
 확정 결정 (2026-11-24):
 - 매매 증권사는 **KB증권**. 자동 매매는 종목 발굴 체계가 갖춰진 뒤 진행. `agent_main.py`·`agent_kis_api.py`(KIS)는 기존 코드로 두되 주 경로 아님. KIS API는 데이터 검증용
@@ -24,7 +26,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 전략 설명: `docs/종목 선정 전략 설명.html`(풀어 쓴 설명), `strategy.md`(파라미터 레퍼런스)
 - 전략 입력은 모두 DART·KRX (2026-11-28): 종목 목록 = KRX 리스트(`corpCode/corplist_merged_*.xlsx`), 재무비율 = `dart_ratio`, 팩터 점수 = `python apiCollect.py factor`(`krxFactor.py`) → `derived/factor_YYYY_MM.xlsx`. FnGuide 파일은 읽지 않는다(되돌리기: `.env` 의 `NFAV_BASE_SOURCE`·`NFAV_RATIO_SOURCE`·`NFAV_FACTOR_SOURCE` = `fnguide`). Greenblatt는 EV/EBIT 기준으로 사용
 - Greenblatt는 EV 음수(순현금 > 시가총액) 영업흑자 종목을 수익수익률 공동 1위로 넣고 결과의 `비고` 열에 적는다 (2026-12-03, `include_negative_ev = True`). 후보 전체는 결과 엑셀의 `Greenblatt_EV음수` 시트
-- FnGuide 정기 수집은 컨센서스 하나다 (2026-12-03). snapshot·finance·ratio·investidx는 DART·KRX로 대체돼 달마다 받지 않는다. 코드는 남겨 두고 DART 집계 규칙을 고친 뒤 대조할 때만 `python fngCollect.py compare`로 받는다. 항목별 대체 경로와 차이는 `docs/NFAV 데이터 기반 재설계 검토 요약.html`의 'FnGuide 수집 범위' 절
+- FnGuide 정기 수집은 컨센서스 하나다 (2026-12-03). snapshot·finance·ratio·investidx는 DART·KRX로 대체돼 달마다 받지 않는다. 코드는 남겨 두고 DART 집계 규칙을 고친 뒤 대조할 때만 `python fngCollect.py compare`로 받는다. 항목별 대체 경로와 차이는 `docs/데이터 소스 참고.html`의 'FnGuide 수집 범위' 절
 - 가치함정 필터: `python apiCollect.py dart_risk`(`dartRisk.py`) → `derived/dart_risk_YYYY_MM.xlsx` → `strat_utils.apply_value_trap_filter`. 설정은 `agent_config.COMMON_FILTERS["value_trap"]`
 
 ## 관리 파일 갱신 규칙 (2026-11-30)
@@ -33,11 +35,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 | 관리 파일 | 갱신하는 경우 | 갱신 내용 |
 |-----------|--------------|-----------|
-| `E:\Investment\투자 준비 사항 점검.html` | 모든 작업 | 해당 항목 상태, "점검 이력" 맨 위에 한 줄 |
-| `docs/NFAV 데이터 전환 현황.xlsx` | 커밋, 데이터 수집·생성, 할 일 변화 | `커밋 내역`(커밋마다 한 줄), `데이터 현황`(파일·기준일·종목 수), `할 일`(상태·메모), `전환 계획` |
-| `docs/NFAV 데이터 기반 재설계 검토 요약.html` | 구조·데이터 소스·결정 변경 | "현재" 절과 관련 절 |
+| `E:\Investment\투자 준비 사항 점검.html` | 단계 상태·할 일·결정·정기 일정이 바뀌는 작업 | 해당 칸을 고쳐 쓴다(덧붙이지 않음). "최근 이력" 맨 위에 100자 이내 한 줄, 10건 넘으면 맨 아래 줄 삭제. 결정 대기는 이 문서에만 두고, 정하면 지우고 '확정된 결정'·규칙 파일로 옮긴다 |
+| `docs/NFAV 데이터 전환 현황.xlsx` | 커밋, 데이터 수집·생성, 할 일 변화, 모든 작업의 기록 | `작업 기록`(작업마다 맨 위 한 줄: 날짜·내용·커밋 — 상세는 여기), `커밋 내역`(커밋마다 한 줄), `데이터 현황`(파일·기준일·종목 수), `할 일`(진행 중인 것만, 메모는 현재 상태만 — 끝나면 행을 `완료한 일`로 옮김). `(완) 전환 계획`은 고치지 않음 |
+| `docs/NFAV 데이터 기반 재설계 검토 요약.html` | 데이터 구조(층·소스·파일·쓰는 곳)가 바뀔 때만 | 층별 데이터 표, 전략별 데이터 표, 한눈에 보기 그림. 날짜별 경과는 적지 않음 |
+| `docs/데이터 소스 참고.html` | 새 데이터 소스를 조사·검증했을 때 | 해당 절 |
 | `docs/종목 선정 전략 설명.html`, `strategy.md` | 전략 로직·파라미터 변경 | 해당 전략 설명 |
-| `docs/(완) 파일 정리 검토.html` | 갱신하지 않는다 (2026-12-06 정리 종료. 별도 지시가 있을 때만) | — |
+| `docs/(완) 파일 정리 검토.html`, `E:\Investment\(완) 투자 작업 현황 중복 점검 2026-12-04.html` | 갱신하지 않는다 (종료. 별도 지시가 있을 때만) | — |
 | `CLAUDE.md` | 실행 방법·코드 구조·캐시·규칙 변경 | 해당 절 |
 
 - `docs/NFAV 데이터 전환 현황.xlsx`는 Excel(COM)로 열어 고친다. openpyxl로 저장하면 상태 드롭다운(데이터 유효성)이 사라진다. 파일이 Excel에 열려 있어 저장하지 못하면 그 사실을 알린다.
