@@ -84,7 +84,7 @@ fabric.properties
 # Comment Reason: https://github.com/joeblau/gitignore.io/issues/186#issuecomment-215987721
 
 .idea/*
-__pycache__/*
+**/__pycache__/
 
 !.idea/codeStyles
 !.idea/runConfigurations
